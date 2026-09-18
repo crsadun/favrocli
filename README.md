@@ -1,0 +1,384 @@
+# favroclient v1.1.1
+
+A command line client that authenticates to Favro and exports a card to Markdown,
+with every image and attachment downloaded next to the file. The output is made for
+an LLM: one `card.md` with relative links into an `assets/` directory.
+
+Run `favro version` to print the version.
+
+No npm dependencies. It needs Node 20 or newer (tested on Node 24).
+
+## Install
+
+Build the launcher once. It bundles the tool into one file and writes a
+`favro.cmd` next to it:
+
+```powershell
+cd favroclient
+npm install
+npm run build          # writes dist\favro.cjs, dist\favro.cmd and dist\favro
+```
+
+Then call `dist\favro.cmd`, or add `dist` to your `PATH` and call `favro`.
+
+You can also run it straight from the sources:
+
+```powershell
+node src\cli.js --help
+```
+
+### Why a launcher and not a single .exe
+
+Node can build a single `favro.exe`. On some machines it does not run: building
+it injects data into a copy of `node.exe`, which breaks the Authenticode
+signature, and some endpoint protection quarantines a signed binary that no
+longer matches its signature (access denied). The launcher
+avoids this, because it never modifies a signed binary. It needs Node, which is
+already installed. `scripts\build-exe.mjs` remains for a machine without that
+restriction.
+
+## 1. Create an API token
+
+The Favro REST API does **not** accept your browser session or an Azure AD / SSO
+token. It accepts HTTP Basic auth with your Favro user email and a personal API
+token. OAuth2 is listed as a future feature, not a current one.
+
+1. Log in to Favro in the browser with your Favro account, as usual.
+2. Click your avatar, then **My profile**.
+3. Open the **API tokens** tab and create a token.
+4. Copy the token. Favro shows it once.
+
+Favro's user interface is in English.
+
+## 2. Log in
+
+```powershell
+favro login
+```
+
+It asks for your email and the token (the token input is hidden), verifies them
+against `GET /organizations`, and lets you pick the organization.
+
+The token is stored in `%USERPROFILE%\.favrocli\credentials.json`, base64 encoded,
+**not encrypted**. The file sits under your user profile, so your Windows account
+permissions protect it (SYSTEM, Administrators and you only). The tool runs no
+PowerShell and starts no child process. The token never appears in a URL, a
+command line or a log line. Keep the file private and revoke the token in Favro
+if it leaks. Set `FAVRO_CONFIG_DIR` to move the directory.
+
+Check the result:
+
+```powershell
+favro whoami
+favro orgs
+favro config          # shows the config file, the org and the Favro location
+```
+
+## Configure the Favro location
+
+The Favro locations are stored in the same config file. The API location
+defaults to `https://favro.com/api/v1`. The web location defaults to
+`https://favro.com`, and the tool builds card deep links from it. Change them
+without a new login:
+
+```powershell
+favro config set base-url https://favro.com/api/v1
+favro config set web-url https://favro.com
+favro config set org YOUR_ORG_ID
+```
+
+Per call, `--base-url <url>`, `--web-url <url>`, or the matching
+`FAVRO_API_BASE_URL` and `FAVRO_WEB_URL` variables win over the stored value.
+
+Remove the stored token:
+
+```powershell
+favro logout
+```
+
+Then revoke the token in Favro as well.
+
+## 3. Export a card
+
+```powershell
+favro card ABC-1001
+favro card ABC-1001 ABC-1002 ABC-1003      # a list, as many as fit
+favro card 1001 --verbose
+favro card ABC-1001 --json                   # machine readable result on stdout
+favro card "https://favro.com/organization/<org>/<col>?card=ABC-1001"  # a pasted URL
+```
+
+Each argument is a sequential id (`ABC-1001` or `1001`) or a full Favro card
+URL. The tool takes the id from the URL. One bad card does not stop the rest;
+the run reports each card's status. `card.md` gets a deep link back to the card,
+built from the Favro web URL and the card's collection.
+
+## List cards on a board
+
+A sequential id is org-wide, not per board. To find the ids on a board, list it:
+
+```powershell
+favro list --board "My Board"
+favro list --board "My Board" --column "In progress"
+favro list --board "My Board" --tag Epic --assignee "Cristiano"
+favro list --board "My Board" --limit 20 --json
+favro list --board "https://favro.com/organization/<org>/<collectionId>"
+```
+
+`--board` takes a board (widget) name, a widget id, a collection id, or a board
+URL. A widget is one board. A collection groups several boards, so a collection
+lists more cards.
+
+Plain output is one line per card, in this order, separated by ` | `:
+
+```
+<sequentialId> | <column> | <tags> | <assignees> | <title>
+```
+
+The `sequentialId` is the number, for example `1001`. Pass it to `favro card`.
+A missing tag or assignee shows as `-`. The count goes to stderr, so a pipe gets
+only the card lines. `--json` prints an array with the same fields plus
+`cardCommonId`, `cardId` and `archived`.
+
+Filters (`--column`, `--tag`, `--assignee`) keep a card when the name contains
+the text, case-insensitive. `--limit <n>` caps the number of cards. The command
+reads every page of the Favro API. It is read only. It writes nothing.
+
+## Show related cards
+
+`favro links` shows the cards related to one card: its parent, its children, its
+dependencies, and any card linked from its description. It is read only.
+
+```powershell
+favro links ABC-1001
+favro links ABC-1001 --json
+favro links <EPIC> --board "My Board"
+```
+
+Children come from a scan. Without `--board` the tool scans the card's own
+collections. An epic's children usually live on a different board, so pass
+`--board <name, id or URL>` to scan that board for the children.
+
+The Favro API refuses a lookup by `cardCommonId` (HTTP 403). So a parent or a
+dependency that is not in the scanned scope shows as `(no access)`. Pass the
+board where it lives to resolve it. A read that fails is skipped; run with
+`--verbose` to see which.
+
+## The card template
+
+The board's card template pre-fills new cards in the web app. A board that has a
+default card template also applies it to cards created over the API. My Board has one, so `favro create` there already gets the skeleton, and you should
+**not** add `--template` (it would double the skeleton). A board with no default
+template starts empty; use `--template` for that case. This tool ships the
+skeleton and can emit it.
+
+```powershell
+favro template                 # print the active skeleton
+favro template builtin         # print the built-in default skeleton
+favro template info            # source, built-in capture date, editable path
+favro template save            # save it to ~/.favrocli/card-template.md to edit
+favro template save --force    # overwrite the saved copy
+favro template sync --board "My Board" --yes   # refresh from the board
+```
+
+The template is configurable, so it survives a change on the board. The tool
+resolves it in this order: `--template-file <path>`, then the
+`FAVRO_CARD_TEMPLATE_FILE` variable, then `~/.favrocli/card-template.md`, then the
+built-in default. Edit the saved file to change what `--template` emits.
+
+`favro template sync` refreshes the saved copy **from a board**. It creates one
+temporary card, reads the template Favro applied, then deletes the card, so it
+writes to a shared board and needs `--yes`. If the board has no default template,
+it keeps the existing skeleton and exits 1. `favro template info` shows when the
+built-in default was captured.
+
+## Create and update cards
+
+Both write to a shared board, so both require `--yes`. Without it they refuse and
+change nothing (exit 2).
+
+```powershell
+favro create --board "My Board" --name "New card" --template --yes
+favro create --board "My Board" --name "Bug X" --column "In progress" --tag Bug --yes
+favro create --board "My Board" --name "Y" --description-file note.md --yes --json
+favro update ABC-5001 --name "New title" --yes
+favro update ABC-5001 --template --yes
+```
+
+`create` needs a board (a widget), not a collection. On a board with a default
+card template (like My Board) Favro adds the skeleton itself, so create
+**without** `--template`. Use `--template` only on a board with no default
+template, or to force a specific skeleton. Give the description with one of
+`--template`, `--description` or `--description-file`. Repeat `--tag` for several
+tags. `create` prints the new card's sequential id, cardId and URL.
+
+`update` changes the card name and/or description. It resolves the card first, so
+a wrong id changes nothing.
+
+## Add a comment
+
+`favro comment` adds one comment to a card. It writes to a shared board, so it
+needs an explicit `--yes`. Without `--yes` it posts nothing and exits 2.
+
+```powershell
+favro comment ABC-5001 --body "Waiting for review" --yes
+favro comment ABC-5001 --body-file C:\temp\note.txt --yes
+favro comment ABC-5001 --body "..." --yes --json
+```
+
+Give the text with `--body <text>` or `--body-file <path>`, not both. The command
+resolves the card first, so a wrong id fails before any write. It prints the new
+`commentId` and the card URL. It changes nothing else on the card or the board.
+
+### For an LLM agent
+
+Tell the agent one line: the program location and the command. For example:
+
+```
+favro card <CARD_ID> --json
+```
+
+Then run `favro help --llm`. It prints a compact contract: the command, the
+output layout, the exit codes, and the rule that the images are already on disk.
+Point the agent at the `card.md` file the command writes.
+
+### Credentials on the command line
+
+Normally the stored credentials are enough. To pass them per call, in order of
+preference:
+
+```powershell
+favro card ABC-1001 --email you@example.com --token-file C:\secret\favro.txt
+favro card ABC-1001 --password-file C:\secret\favro-pw.txt
+favro card ABC-1001 --token <value>        # visible in the process list
+favro card ABC-1001 --password <value>     # visible in the process list
+```
+
+Prefer `--token-file` and `--password-file`. A bare `--token` or `--password`
+appears in the process list and the shell history, and the tool warns when you
+use one.
+
+Both `ABC-1001` and `1001` work. The API expects the number, so the tool strips
+the prefix and retries with the raw text if the number finds nothing.
+
+Result. The default output is `~/.favrocli/cards`, under your user profile.
+Your Windows account permissions protect it (SYSTEM, Administrators and you
+only), like the config file. A card can hold internal data, so it must not land
+in a shared or a OneDrive-synced folder. Use `--out` to choose another folder.
+
+```
+~/.favrocli/cards/
+  ABC-1001/
+    card.md            Markdown, with links rewritten to assets/
+    card.raw.json      The raw API response, for checking anything the Markdown drops
+    assets/
+      diagram-c213c4ba.png
+      spec-c7fee68a.pdf
+```
+
+`card.md` contains:
+
+- YAML front matter: title, ids, dates, tags, assignees, every Rating field, counts
+- Board placement: every board and column the card sits on
+- Card data: tags, assignees, start and due date, time on board
+- Custom fields: a table with the field name, its type and a readable value
+  (Rating, Status, Members, Vote, Tags, Checkbox, Date, Timeline, Time, Link, …)
+- Description: the card description as Markdown, with every image pointing at a
+  local file in `assets/`
+- Tasks: every tasklist as Markdown check boxes
+- Attachments: local links
+- Comments: in date order, with the author name, the date, the body and the
+  attachments
+
+## Options and environment
+
+| Option | Meaning |
+| --- | --- |
+| `--out <directory>` | Where to write. Default `~/.favrocli/cards` |
+| `--org <id>` | Use another organizationId for this run |
+| `--base-url <url>` | Favro API location for this run |
+| `--web-url <url>` | Favro web location for the card links |
+| `--json` | Print the result as JSON on stdout |
+| `--verbose` | Print every API call and every download to stderr |
+
+| Variable | Meaning |
+| --- | --- |
+| `FAVRO_EMAIL` | Favro user email. Wins over the stored credentials |
+| `FAVRO_TOKEN` | API token. Wins over the stored credentials |
+| `FAVRO_TOKEN_FILE` | File that holds the API token |
+| `FAVRO_PASSWORD` | Account password instead of a token |
+| `FAVRO_PASSWORD_FILE` | File that holds the account password |
+| `FAVRO_ORGANIZATION_ID` | Organization id |
+| `FAVRO_API_BASE_URL` | Favro API location. Default `https://favro.com/api/v1` |
+| `FAVRO_WEB_URL` | Favro web location. Default `https://favro.com` |
+| `FAVRO_CONFIG_DIR` | Where to store the credentials. Default `~/.favrocli` |
+| `FAVRO_ASSET_HOSTS` | Extra hosts to download linked files from, comma separated |
+
+Use the environment variables on a build server, where a stored login is not
+available.
+
+## How it handles the API
+
+- **Base URL** `https://favro.com/api/v1`
+- **Auth** `Authorization: Basic base64(email:token)`
+- **Organization** the `organizationId` header on every route except
+  `GET /organizations`, which is a user level route and rejects the header
+- **Description format** `descriptionFormat=markdown`, so no HTML conversion is needed
+- **Pagination** follows `requestId` and `page`, and echoes the
+  `X-Favro-Backend-Identifier` header so every page hits the same backend node
+- **Rate limits** reads `X-RateLimit-Remaining` and warns when fewer than 10 calls
+  remain. On HTTP 429 it waits for the number of seconds in `X-RateLimit-Delay`
+  (or `Retry-After`), otherwise it backs off exponentially. No limit is hard coded.
+  Note: the Favro documentation spells the limit header `X-RateLimit-Limt`.
+- **Attachments** are presigned S3 links that expire. They are downloaded without
+  the `Authorization` header, because signed S3 links reject extra auth. A file on
+  `favro.com` that returns 401 or 403 is retried with authentication.
+  If a download fails, `card.md` gets a "Download problems" section listing the
+  URL, so you can export the card again and get fresh links.
+
+## Reference data
+
+Cards refer to users, tags and custom fields by id. The tool reads `/users`,
+`/tags` and `/customfields` once per run and resolves the names. If one of those
+calls fails, the export still runs and shows the raw ids.
+
+## Limits and open items
+
+- **No OAuth2.** Favro API v1 supports Basic auth with a password or an API token
+  only. The documentation names OAuth2 as a future feature.
+- **The token acts as you.** It carries your Favro identity and your permissions,
+  so a card you cannot open in the web interface stays unreadable here.
+- **A personal token binds a shared service to one person.** For a service, ask
+  for a dedicated Favro service account rather than using your own token.
+- **The card deep link is not written** into `card.md`. The URL format is not
+  documented, and a guessed URL would be worse than none.
+- **Attachment field names** are not fully documented. The tool accepts
+  `fileURL`, `fileUrl`, `url` and `href`, and `name`, `fileName` or `filename`.
+  `card.raw.json` shows what the API actually returned.
+
+## Layout
+
+```
+src/cli.js       Commands, argument parsing, hidden token prompt
+src/config.js    Credential store (base64, file permissions), env fallback
+src/api.js       HTTP client: auth, headers, pagination, rate limit back off
+src/list.js      Resolves a board and lists its cards
+src/links.js     Parent, children, dependencies and description links
+src/template.js  The built-in card skeleton and its capture date
+src/assets.js    Finds asset URLs, downloads them, rewrites the links
+src/export.js    Builds card.md from the card, the comments and the reference data
+```
+
+## Give it to a colleague
+
+Build a distributable zip:
+
+```powershell
+npm run package
+```
+
+It writes `release\favrocli.zip`. The zip holds the bundled tool, the three
+launchers, the `README.md` and an `INSTALL.md`. It carries no credentials.
+
+The colleague unzips it, installs Node 20 or newer, then runs `favro.cmd login`
+with their own Favro API token. The `INSTALL.md` in the zip has the steps.

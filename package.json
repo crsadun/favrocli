@@ -1,0 +1,24 @@
+{
+  "name": "favroclient",
+  "version": "1.1.1",
+  "description": "Command line client that authenticates to Favro and exports cards to Markdown with local assets.",
+  "type": "module",
+  "bin": {
+    "favro": "src/cli.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "favro": "node src/cli.js",
+    "build": "node scripts/build-launcher.mjs",
+    "build:exe": "node scripts/build-exe.mjs",
+    "package": "node scripts/package-dist.mjs"
+  },
+  "license": "MIT",
+  "private": true,
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "postject": "^1.0.0-alpha.6"
+  }
+}

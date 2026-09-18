@@ -1,0 +1,1174 @@
+#!/usr/bin/env node
+import readline from 'node:readline';
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
+
+import { FavroApi, FavroError } from './api.js';
+import {
+  loadCredentials,
+  saveCredentials,
+  deleteCredentials,
+  updateConfig,
+  readPublicConfig,
+  credentialsPath,
+  configDir,
+  resolveSecret,
+  resolveEmail,
+  resolveOrganizationId,
+  resolveBaseUrl,
+  resolveWebUrl,
+} from './config.js';
+import { DEFAULT_BASE_URL, DEFAULT_WEB_URL } from './api.js';
+import { buildLookup, exportCard } from './export.js';
+import { listCards, resolveBoard } from './list.js';
+import { cardLinks } from './links.js';
+import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
+
+// Keep this in step with the "version" field in package.json.
+const VERSION = '1.1.1';
+
+const USAGE = `favro ${VERSION} - read Favro cards from the command line.
+
+Usage:
+  favro login    [credential options]
+  favro logout
+  favro whoami   [credential options]
+  favro orgs     [credential options]
+  favro config   [show | set <key> <value> | path]
+  favro list     --board <name|id|url> [list options] [credential options]
+  favro links <cardId|url> [--board <name|id|url>] [--json] [credential options]
+  favro card <cardId|url> [<cardId|url> ...] [options] [credential options]
+  favro comment <cardId|url> --body <text> --yes [credential options]
+  favro template [show | builtin | info | save [--force] | sync --board <b> --yes]
+  favro create --board <name|id> --name <text> [create options] --yes
+  favro update <cardId|url> [--name <text>] [--template] --yes
+  favro version
+  favro help [--llm]
+
+Create options:
+  --board <name|id|url>   The board (widget) to create the card on. Required.
+  --name <text>           The card title. Required.
+  --column <name>         The column to place the card in.
+  --template              Add the tool's card skeleton as the description.
+  --template-file <path>  Use this file as the template.
+  --description <text>    Use this text as the description.
+  --description-file <p>  Read the description from a file.
+  --tag <name>            Add a tag. Repeat --tag for several.
+  --yes                   Confirm the write. Required. The board is shared.
+
+Note: if the board has a default card template, Favro adds it to the new card by
+itself. On My Board it does. So run "favro create" WITHOUT --template
+there, or you get the skeleton twice. Use --template only on a board that has no
+default template, or to force a specific skeleton.
+
+Update options: --name, --template, --template-file, --description,
+  --description-file, --yes. The card is a sequential id or a URL.
+
+Comment options:
+  --body <text>        The comment text.
+  --body-file <path>   Read the comment text from a file.
+  --yes                Confirm the write. Required. The board is shared.
+  --json               Print the new comment id and card URL as JSON.
+
+List options:
+  --board <name|id|url>   The board (widget) or collection to list. Required.
+  --column <name>         Keep cards whose column name contains this text.
+  --tag <name>            Keep cards with a tag name that contains this text.
+  --assignee <name>       Keep cards with an assignee name that contains this text.
+  --limit <n>             Show at most n cards.
+  --json                  Print the cards as a JSON array on stdout.
+
+Give one or more cards. Each one is a sequential id (ABC-1001 or 1001) or a
+full Favro card URL. Add as many as fit on the command line.
+
+Config keys for "favro config set": base-url, web-url, org, email.
+Example: favro config set web-url https://favro.com
+
+Credential options (they work with every command):
+  --email <address>        Favro account email.
+  --token <value>          API token. It appears in the process list.
+  --token-file <path>      File that holds the API token. Safer.
+  --password <value>       Account password instead of a token.
+  --password-file <path>   File that holds the account password. Safer.
+  --org <id>               organizationId to use.
+  --base-url <url>         Favro API location. Default https://favro.com/api/v1
+  --web-url <url>          Favro web location for card links. Default https://favro.com
+
+Card options:
+  --out <directory>   Where to write. Default: ~/.favrocli/cards
+                      The default is protected by your Windows user profile.
+  --json              Print the result as JSON on stdout.
+  --verbose           Print every API call and every download to stderr.
+
+When an option is omitted:
+  - Credentials: the tool uses the stored login. Run "favro whoami" to see it.
+  - --json: the command prints human text. Pass --json for machine output.
+  - --yes: every write (comment, create, update, template sync) needs it, or the
+    tool writes nothing and exits 2.
+  - card --out: cards go to ~/.favrocli/cards.
+  - list filters (--column/--tag/--assignee): no filter, so all cards. --board
+    is required. --limit: all cards.
+  - links --board: scans the card's own collections. Pass --board for an epic
+    whose children are on another board.
+  - create --column: the board's default column. create with no description
+    option: no description from the tool, but a board default template still
+    fills it (My Board does). --tag: no tag.
+  - update: only the fields you pass change; pass at least one.
+
+Order of precedence: command line, then environment, then stored credentials.
+
+Environment:
+  FAVRO_EMAIL, FAVRO_TOKEN, FAVRO_TOKEN_FILE, FAVRO_PASSWORD,
+  FAVRO_PASSWORD_FILE, FAVRO_ORGANIZATION_ID, FAVRO_API_BASE_URL,
+  FAVRO_WEB_URL, FAVRO_CONFIG_DIR, FAVRO_ASSET_HOSTS
+
+The credentials and the Favro locations live in ~/.favrocli/credentials.json.
+
+A card id is the sequential id, for example ABC-1001 or 1001.
+
+Create an API token in Favro: click your avatar, then "My profile",
+then the "API tokens" tab.
+
+Run "favro help --llm" for a compact contract written for an LLM agent.
+`;
+
+const LLM_HELP = `# favro ${VERSION} - tool contract
+
+PURPOSE
+  Export one or more Favro cards to local Markdown with every image and
+  attachment already downloaded. Use it to read a Favro card. Do not fetch
+  favro.com yourself: the card page is a single page application and returns
+  no card data to an HTTP client.
+
+HOW TO INVOKE
+  Windows cmd:  <INSTALL_DIR>\\dist\\favro.cmd <args>
+  PowerShell:   <INSTALL_DIR>\\dist\\favro.ps1 <args>
+  Replace <INSTALL_DIR> with the folder that holds this tool. Run
+  "favro config" to print the config file location.
+
+DEFAULTS WHEN AN OPTION IS OMITTED (read this before guessing)
+  Credentials: omit --email/--token/--org and the tool uses the stored login
+    ("favro whoami" shows it). Omit --base-url/--web-url to use favro.com.
+  --json: omit it and the command prints human text to stdout. Pass it for a
+    JSON object or array instead.
+  --yes: EVERY write needs it (comment, create, update, template sync). Omit it
+    and the tool writes NOTHING and exits 2.
+  card <CARD>: omit --out and the cards go to ~/.favrocli/cards.
+  list: --board is REQUIRED. Omit --column/--tag/--assignee and no filter runs
+    (all cards). Omit --limit and every card is returned.
+  links <CARD>: omit --board and the tool scans the card's own collections for
+    children. An epic's children usually live on another board, so pass --board
+    to scan there.
+  create: --board and --name are REQUIRED. Omit --column and Favro uses the
+    board's default column. Omit --template/--description/--description-file and
+    the tool sends no description, BUT a board that has a default card template
+    still fills it (My Board does), so do NOT add --template there.
+    Omit --tag and no tag is added.
+  update <CARD>: it changes only the fields you pass. Omit every one of --name/
+    --template/--description/--description-file and it errors (nothing to do).
+  comment <CARD>: give exactly one of --body or --body-file.
+  template: with no subcommand it prints the active template.
+
+MAIN COMMAND
+  favro card <CARD> [<CARD> ...] [--out <DIR>] [--json]
+
+  CARD      A sequential id ("ABC-1001" or "1001") or a full Favro card URL.
+            Pass one card, or many cards separated by spaces.
+  --out     Output directory. Default: ~/.favrocli/cards, which is protected by
+            the user's Windows profile. Read the absolute paths from --json.
+  --json    Print a JSON result object on stdout instead of plain text.
+
+LIST COMMAND (read only, no export)
+  favro list --board <BOARD> [--column <C>] [--tag <T>] [--assignee <A>]
+             [--limit <N>] [--json]
+
+  BOARD     A board (widget) name, a widget id, a collection id, or a board URL.
+            A widget is one board. A collection groups several boards.
+  Use it to find card ids. A sequential id is org-wide, not per board, so
+  guessing neighbour numbers hits cards on boards you cannot read.
+
+  Plain output: one line per card, in this order, separated by " | ":
+    <sequentialId> | <column> | <tags> | <assignees> | <title>
+  The sequentialId is the number, for example 1001. Pass it to "favro card".
+  A missing tag or assignee shows as "-". The count goes to stderr.
+
+  JSON output (--json): an array of
+    {"sequentialId":1001,"cardCommonId":"...","cardId":"...","column":"...",
+     "tags":[...],"assignees":[...],"title":"...","archived":false}
+
+LINKS COMMAND (read only)
+  favro links <CARD> [--board <BOARD>] [--json]
+
+  Show the cards related to one card: its parent, its children, its
+  dependencies, and any card linked from its description. Use it to see what
+  hangs under an epic.
+  Children come from a scan. Without --board the tool scans the card's own
+  collections. An epic's children usually live on a different board, so pass
+  --board <name|id|url> to scan that board for the children.
+  The API refuses a lookup by cardCommonId (HTTP 403), so a parent or a
+  dependency that is not in the scanned scope shows as "(no access)". Pass the
+  board where it lives to resolve it. A read that fails is skipped and noted on
+  stderr with --verbose.
+  Plain output has one section each: Parent, Children, Dependencies, and Linked
+  in description. Each card line is:
+    <sequentialId>  <title>
+  JSON output (--json): {card, parent, children:[...], dependencies:[...],
+  descriptionLinks:[...], scannedBoard, childrenComplete}.
+  "childrenComplete" is false when the scan read nothing or a read failed.
+  parentCardId is the parent's cardId. A child is a card whose parentCardId is
+  this card's cardId. GET /cards/{cardId} resolves a parent or dependency.
+
+TEMPLATE COMMAND
+  favro template                 Print the active skeleton to stdout.
+  favro template builtin         Print the built-in default skeleton.
+  favro template info            Show the active source, the built-in capture
+                                 date, and the editable-copy path.
+  favro template save [--force]  Save the active skeleton to
+                                 ~/.favrocli/card-template.md to edit.
+  favro template sync --board <BOARD> --yes
+                                 Refresh the saved skeleton from a board. WRITES:
+                                 it creates one temporary card, reads the applied
+                                 template, then deletes the card. --yes required.
+                                 If the board has no default template, it keeps
+                                 the existing skeleton and exits 1.
+
+  A board with a default card template applies it over the API too, so a card
+  created there is not empty. A board without one starts empty; use --template
+  for that case. The active template is configurable: --template-file, then
+  FAVRO_CARD_TEMPLATE_FILE, then ~/.favrocli/card-template.md, then the built-in.
+
+CREATE COMMAND (writes to a shared board)
+  favro create --board <BOARD> --name <TITLE> [--column <C>]
+               [--template | --description <text> | --description-file <path>]
+               [--template-file <path>] [--tag <name> ...] --yes [--json]
+
+  --board must be a board (widget), not a collection. --yes is required; without
+  it the tool refuses and creates nothing (exit 2).
+  IMPORTANT about the template: if the board has a default card template, Favro
+  applies it to the new card by itself, even over the API. My Board has
+  one. So on such a board, create WITHOUT --template; adding --template gives the
+  skeleton twice. Use --template only on a board with no default template.
+  It prints the new card's sequentialId, cardId and URL.
+
+UPDATE COMMAND (writes to a shared board)
+  favro update <CARD> [--name <text>]
+               [--template | --description <text> | --description-file <path>]
+               [--template-file <path>] --yes [--json]
+
+  Changes the card name and/or its description. --yes is required. It resolves
+  the card first, so a wrong id changes nothing.
+
+COMMENT COMMAND (writes to a shared board)
+  favro comment <CARD> --body <text> --yes [--json]
+  favro comment <CARD> --body-file <path> --yes [--json]
+
+  CARD      A sequential id or a full Favro card URL.
+  --body / --body-file   The comment text. Give exactly one.
+  --yes     Required. Without it the tool refuses and posts nothing (exit 2).
+  It adds one comment and changes nothing else. It prints the new commentId and
+  the card URL, or a JSON object with commentId, cardCommonId, created, cardUrl.
+  Do not post a comment unless the user asked for that exact comment.
+
+OUTPUT LAYOUT
+  <DIR>/<CARD_ID>/card.md          The card as Markdown. Read this file.
+  <DIR>/<CARD_ID>/card.raw.json    The raw API response. Read it only if
+                                   card.md is missing something.
+  <DIR>/<CARD_ID>/assets/<file>    Every image and attachment, already on disk.
+
+STRUCTURE OF card.md
+  1. YAML front matter: title, sequentialId, cardId, cardCommonId,
+     organizationId, url (the card in the web app), startDate, dueDate,
+     archived, tags, assignees, ratings, commentCount, attachmentCount,
+     exportedAt.
+  2. "# <CARD_ID> <title>"
+  3. "## Board placement"  table of board, column, archived.
+  4. "## Card data"        table of tags, assignees, dates, time on board.
+  5. "## Custom fields"    table of field name, type, value. Rating fields
+                           read as "4 / 5".
+  6. "## Description"      the card description, verbatim Markdown.
+  7. "## Tasks"            tasklists as "- [x]" check boxes.
+  8. "## Attachments"      links to files in assets/.
+  9. "## Comments"         one "### Comment N - <author> - <ISO date>" per
+                           comment, in date order, with its attachments.
+ 10. "## Download problems" appears only when a file failed to download.
+
+IMAGES
+  Every image link in card.md is a relative path such as
+  "assets/diagram-c213c4ba.png". The file is already on disk. Read it from
+  disk. Never request the original URL: Favro signs it and it expires.
+
+EXIT CODES
+  0  every card was exported
+  1  a card was not found, or authentication failed, or the run errored
+  2  the command was not recognised
+
+STREAMS
+  stdout  progress lines, or the JSON result with --json
+  stderr  warnings and errors
+
+JSON RESULT (with --json)
+  {"outputDir":"...","cards":[{"cardId":"ABC-1001","status":"ok",
+   "title":"...","url":"<card web URL or null>","markdown":"<absolute path>",
+   "raw":"<absolute path>","assetDir":"...","assets":4,"comments":3}],
+   "failed":0}
+  A failed card has "status":"not-found" and no paths.
+
+AUTHENTICATION
+  The tool reads stored credentials first, so normally no flag is needed.
+  Check with: favro whoami
+  If that fails, the user must run "favro login". Do not invent a token.
+  Never print the token and never pass it on a command line if a file exists:
+  use --token-file <path>.
+
+LIMITS
+  The token carries the user's Favro permissions. A card the user cannot open
+  in Favro is not readable here and returns "not-found".
+`;
+
+// Options that are flags, not values.
+const FLAGS = new Set(['verbose', 'help', 'version', 'json', 'llm', 'yes', 'template', 'force']);
+
+/** Return an option as an array, so a repeated option such as --tag collects. */
+const asArray = (value) => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
+
+function toCamelCase(name) {
+  return name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+}
+
+function parseArguments(argv) {
+  const positional = [];
+  const options = {};
+  for (let index = 0; index < argv.length; index++) {
+    const item = argv[index];
+    if (item === '--') {
+      positional.push(...argv.slice(index + 1));
+      break;
+    }
+    if (item.startsWith('--')) {
+      const [rawName, inlineValue] = item.slice(2).split(/=(.*)/s);
+      const name = toCamelCase(rawName);
+      let value;
+      if (inlineValue !== undefined) value = inlineValue;
+      else if (FLAGS.has(name)) value = true;
+      else value = argv[++index];
+      // A repeated option becomes an array, so --tag a --tag b collects both.
+      if (Object.prototype.hasOwnProperty.call(options, name)) {
+        options[name] = [...asArray(options[name]), value];
+      } else {
+        options[name] = value;
+      }
+    } else if (item === '-h') {
+      options.help = true;
+    } else if (item === '-v') {
+      options.verbose = true;
+    } else {
+      positional.push(item);
+    }
+  }
+  return { positional, options };
+}
+
+function ask(question, { hidden = false } = {}) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+    if (hidden) {
+      // Print the prompt once, then stop echoing what the user types.
+      rl._writeToOutput = function writeToOutput(text) {
+        if (text.includes(question)) rl.output.write(question);
+      };
+    }
+    rl.question(question, (answer) => {
+      if (hidden) rl.output.write('\n');
+      rl.close();
+      resolve(answer.trim());
+    });
+  });
+}
+
+async function makeApi(options) {
+  const credentials = await loadCredentials(options);
+  return {
+    api: new FavroApi({
+      email: credentials.email,
+      token: credentials.token,
+      organizationId: credentials.organizationId,
+      baseUrl: credentials.baseUrl,
+      webUrl: credentials.webUrl,
+      verbose: Boolean(options.verbose),
+    }),
+    credentials,
+  };
+}
+
+async function commandLogin(options) {
+  // Take the values from the command line or the environment when they are
+  // there, and ask for the rest.
+  const fromOptions = resolveEmail(options);
+  const email = fromOptions ? fromOptions.value : await ask('Favro user email: ');
+  if (!email) throw new Error('The email address is required.');
+
+  const secret = await resolveSecret(options);
+  let token = secret?.value;
+  if (!token) {
+    process.stdout.write('Create the token in Favro under "My profile" > "API tokens".\n');
+    token = await ask('Favro API token (hidden): ', { hidden: true });
+  }
+  if (!token) throw new Error('The API token or password is required.');
+
+  const baseUrl = resolveBaseUrl(options);
+  const api = new FavroApi({ email, token, baseUrl, verbose: Boolean(options.verbose) });
+
+  process.stdout.write(`Checking the credentials against ${baseUrl}...\n`);
+  const organizations = await api.organizations();
+  if (organizations.length === 0) {
+    throw new Error('The credentials work, but no organization is shared with this user.');
+  }
+
+  let organizationId = resolveOrganizationId(options);
+  if (!organizationId) {
+    if (organizations.length === 1) {
+      organizationId = organizations[0].organizationId;
+      process.stdout.write(`Using the only organization: ${organizations[0].name}\n`);
+    } else {
+      process.stdout.write('\nAvailable organizations:\n');
+      organizations.forEach((organization, index) => {
+        process.stdout.write(`  ${index + 1}. ${organization.name}  (${organization.organizationId})\n`);
+      });
+      const choice = await ask('Select a number, or paste an organizationId: ');
+      const asNumber = Number(choice);
+      organizationId = Number.isInteger(asNumber) && organizations[asNumber - 1]
+        ? organizations[asNumber - 1].organizationId
+        : choice;
+    }
+  }
+
+  const webUrl = resolveWebUrl(options);
+  const file = await saveCredentials({ email, token, organizationId, baseUrl, webUrl });
+  process.stdout.write(`\nLogin complete. Credentials saved to ${file}\n`);
+  process.stdout.write(`Organization: ${organizationId}\n`);
+  if (baseUrl !== DEFAULT_BASE_URL) process.stdout.write(`Favro API location: ${baseUrl}\n`);
+  if (webUrl !== DEFAULT_WEB_URL) process.stdout.write(`Favro web location: ${webUrl}\n`);
+  process.stdout.write(
+    'The token is stored base64 encoded, not encrypted. The file sits in your\n' +
+      'user profile, so your Windows account permissions protect it. Keep the\n' +
+      'file private. Revoke the token in Favro if it leaks.\n'
+  );
+}
+
+async function commandLogout() {
+  const removed = await deleteCredentials();
+  process.stdout.write(
+    removed ? `Credentials removed from ${credentialsPath()}\n` : 'No stored credentials found.\n'
+  );
+  process.stdout.write('Remember to revoke the token in Favro if it is no longer needed.\n');
+}
+
+async function commandWhoami(options) {
+  const { api, credentials } = await makeApi(options);
+  const organizations = await api.organizations();
+  const current = organizations.find((item) => item.organizationId === credentials.organizationId);
+
+  process.stdout.write(`Email:          ${credentials.email}  (from ${credentials.emailSource})\n`);
+  process.stdout.write(`Token:          from ${credentials.tokenSource}\n`);
+  process.stdout.write(
+    `Organization:   ${current ? current.name + ' (' + current.organizationId + ')' : credentials.organizationId || 'not set'}\n`
+  );
+  process.stdout.write(`Favro API:      ${credentials.baseUrl}\n`);
+  process.stdout.write(`Favro web:      ${credentials.webUrl}\n`);
+  process.stdout.write(`Config file:    ${credentialsPath()}\n`);
+
+  if (credentials.organizationId) {
+    const users = await api.users();
+    const me = users.find((user) => user.email?.toLowerCase() === credentials.email.toLowerCase());
+    if (me) {
+      process.stdout.write(`Favro user:   ${me.name} (${me.userId})\n`);
+      process.stdout.write(`Role:         ${me.organizationRole}\n`);
+    }
+  }
+  if (api.lastRateLimit) {
+    const rate = api.lastRateLimit;
+    process.stdout.write(`Rate limit:   ${rate.remaining} of ${rate.limit} left, resets ${rate.reset}\n`);
+  }
+}
+
+async function commandConfig(args, options) {
+  const action = args[0];
+
+  if (!action || action === 'show') {
+    const config = await readPublicConfig();
+    process.stdout.write(`Config directory: ${configDir()}\n`);
+    process.stdout.write(`Config file:      ${credentialsPath()}\n`);
+    if (!config) {
+      process.stdout.write('Status:           no stored credentials. Run "favro login".\n');
+      return;
+    }
+    process.stdout.write(`Email:            ${config.email || 'not set'}\n`);
+    process.stdout.write(`Organization:     ${config.organizationId || 'not set'}\n`);
+    process.stdout.write(`Favro API:        ${config.baseUrl}\n`);
+    process.stdout.write(`Favro web:        ${config.webUrl}\n`);
+    process.stdout.write(`Token storage:    ${config.storage}\n`);
+    return;
+  }
+
+  if (action === 'set') {
+    const key = args[1];
+    const value = args[2];
+    if (!key || value === undefined) {
+      throw new Error('Usage: favro config set <base-url|org|email> <value>');
+    }
+    const keyMap = {
+      'base-url': 'baseUrl',
+      baseurl: 'baseUrl',
+      'web-url': 'webUrl',
+      weburl: 'webUrl',
+      org: 'organizationId',
+      email: 'email',
+    };
+    const field = keyMap[key.toLowerCase()];
+    if (!field) throw new Error(`Unknown config key: ${key}. Use base-url, web-url, org or email.`);
+
+    const { file } = await updateConfig({ [field]: value });
+    process.stdout.write(`Set ${key} = ${value}\nSaved to ${file}\n`);
+    return;
+  }
+
+  if (action === 'path') {
+    process.stdout.write(credentialsPath() + '\n');
+    return;
+  }
+
+  throw new Error(`Unknown config action: ${action}. Use show, set or path.`);
+}
+
+async function commandOrgs(options) {
+  const { api } = await makeApi(options);
+  for (const organization of await api.organizations()) {
+    process.stdout.write(`${organization.organizationId}  ${organization.name}\n`);
+  }
+}
+
+async function commandList(options) {
+  const asJson = Boolean(options.json);
+  const { api, credentials } = await makeApi(options);
+  if (!credentials.organizationId) {
+    throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
+  }
+
+  const { board, rows } = await listCards({ api, options });
+
+  // The count note goes to stderr, so stdout stays clean for a pipe.
+  process.stderr.write(`${rows.length} card(s) on ${board.name} (${board.kind}).\n`);
+
+  if (asJson) {
+    process.stdout.write(JSON.stringify(rows, null, 2) + '\n');
+    return;
+  }
+
+  const width = rows.length ? Math.max(...rows.map((row) => String(row.sequentialId).length)) : 4;
+  for (const row of rows) {
+    const seq = String(row.sequentialId).padStart(width);
+    const tags = row.tags.length ? row.tags.join(', ') : '-';
+    const assignees = row.assignees.length ? row.assignees.join(', ') : '-';
+    process.stdout.write(`${seq} | ${row.column} | ${tags} | ${assignees} | ${row.title}\n`);
+  }
+}
+
+/**
+ * Turn one argument into a card sequential id.
+ * It accepts a plain id such as ABC-1001 or 1001, or a full Favro card URL.
+ * From a URL it takes the "card" query parameter, or a ABC-1001 pattern.
+ */
+function extractCardId(argument) {
+  const text = String(argument).trim();
+  if (/^[A-Za-z]+-\d+$/.test(text) || /^\d+$/.test(text)) return text;
+
+  if (/https?:\/\//i.test(text) || /favro\.com/i.test(text) || text.includes('card=')) {
+    try {
+      const fromParam = new URL(text).searchParams.get('card');
+      if (fromParam) return fromParam;
+    } catch {
+      const inQuery = text.match(/[?&]card=([^&\s]+)/);
+      if (inQuery) return decodeURIComponent(inQuery[1]);
+    }
+    const pattern = text.match(/([A-Za-z]+-\d+)/);
+    if (pattern) return pattern[1];
+  }
+  return text;
+}
+
+async function commandCard(cardArgs, options) {
+  if (cardArgs.length === 0) throw new Error('Give at least one card id or URL, for example ABC-1001.');
+  const cardIds = cardArgs.map(extractCardId);
+
+  const asJson = Boolean(options.json);
+  const say = (text) => {
+    if (!asJson) process.stdout.write(text);
+  };
+
+  const { api, credentials } = await makeApi(options);
+  if (!credentials.organizationId) {
+    throw new Error('No organizationId. Run "favro orgs", then "favro login --org <id>".');
+  }
+
+  // The default output sits under the user profile, in ~/.favrocli/cards. Your
+  // Windows account permissions protect it, like the config file. A card can
+  // hold internal data, so it must not land in a shared or synced folder.
+  const usingDefault = !options.out;
+  const outputDir = path.resolve(options.out || path.join(configDir(), 'cards'));
+  await fs.mkdir(outputDir, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') await fs.chmod(outputDir, 0o700);
+  if (usingDefault && !options.json) {
+    process.stdout.write(`Writing to ${outputDir} (protected by your user profile).\n`);
+  }
+
+  const lookup = await buildLookup(api, { verbose: Boolean(options.verbose) });
+
+  // Each card is independent. One failure never stops the rest of the list.
+  const results = [];
+  for (const cardId of cardIds) {
+    say(`Reading ${cardId}...\n`);
+    try {
+      const cards = await api.cardsBySequentialId(cardId);
+      if (cards.length === 0) {
+        process.stderr.write(`Not found: ${cardId}. Check the id and your access to the board.\n`);
+        results.push({ cardId, status: 'not-found' });
+        continue;
+      }
+
+      const result = await exportCard({
+        api,
+        lookup,
+        cards,
+        label: cardId,
+        outputDir,
+        verbose: Boolean(options.verbose),
+      });
+
+      results.push({
+        cardId,
+        status: 'ok',
+        title: cards[0].name,
+        url: result.cardUrl || null,
+        markdown: result.markdownPath,
+        raw: result.rawPath,
+        assetDir: path.join(result.cardDir, 'assets'),
+        assets: result.assetCount,
+        failedAssets: result.failedAssets,
+        comments: result.commentCount,
+      });
+
+      say(`  Written: ${result.markdownPath}\n`);
+      say(
+        `  ${result.commentCount} comment(s), ${result.assetCount} file(s) downloaded` +
+          (result.failedAssets ? `, ${result.failedAssets} failed` : '') +
+          '\n'
+      );
+    } catch (error) {
+      // A 403 usually means no access to that card. A 404 means it is gone.
+      const status = error instanceof FavroError && error.status === 403 ? 'forbidden' : 'error';
+      process.stderr.write(`Skipped ${cardId}: ${error.message.split('\n')[0]}\n`);
+      results.push({ cardId, status, error: error.message.split('\n')[0] });
+    }
+  }
+
+  const failed = results.filter((item) => item.status !== 'ok').length;
+  if (asJson) {
+    process.stdout.write(JSON.stringify({ outputDir, cards: results, failed }, null, 2) + '\n');
+  }
+  if (failed > 0) process.exitCode = 1;
+}
+
+async function commandLinks(args, options) {
+  const cardArg = args[0];
+  if (!cardArg) throw new Error('Give a card id or URL: favro links <CARD>');
+  const cardId = extractCardId(cardArg);
+
+  const asJson = Boolean(options.json);
+  const { api, credentials } = await makeApi(options);
+  if (!credentials.organizationId) {
+    throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
+  }
+
+  const result = await cardLinks({
+    api,
+    cardId,
+    board: options.board || null,
+    verbose: Boolean(options.verbose),
+  });
+
+  if (asJson) {
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    return;
+  }
+
+  const line = (card) => {
+    if (card.unreadable) return `  ${card.cardCommonId} (no access)`;
+    const archived = card.archived ? ' [archived]' : '';
+    return `  ${card.sequentialId}  ${card.title}${archived}`;
+  };
+
+  process.stdout.write(`Card ${cardId}  ${result.card.title}\n\n`);
+
+  process.stdout.write('Parent:\n');
+  process.stdout.write((result.parent ? line(result.parent) : '  (none)') + '\n\n');
+
+  const childHeader = result.childrenComplete
+    ? `Children (${result.children.length}):`
+    : `Children (${result.children.length}, board scan incomplete):`;
+  process.stdout.write(childHeader + '\n');
+  process.stdout.write((result.children.length ? result.children.map(line).join('\n') : '  (none)') + '\n\n');
+
+  process.stdout.write(`Dependencies (${result.dependencies.length}):\n`);
+  process.stdout.write(
+    (result.dependencies.length
+      ? result.dependencies.map((d) => `  ${d.direction}: ${line(d).trim()}`).join('\n')
+      : '  (none)') + '\n\n'
+  );
+
+  process.stdout.write(`Linked in description (${result.descriptionLinks.length}):\n`);
+  process.stdout.write(
+    (result.descriptionLinks.length ? result.descriptionLinks.map(line).join('\n') : '  (none)') + '\n'
+  );
+}
+
+function customTemplatePath() {
+  return path.join(configDir(), 'card-template.md');
+}
+
+/**
+ * Resolve the card template, in order:
+ * 1. --template-file <path>
+ * 2. FAVRO_CARD_TEMPLATE_FILE
+ * 3. ~/.favrocli/card-template.md, if it exists
+ * 4. the built-in default
+ * So the template is configurable without a code change.
+ */
+async function resolveTemplate(options = {}) {
+  if (options.templateFile) return { text: await fs.readFile(options.templateFile, 'utf8'), source: options.templateFile };
+  if (process.env.FAVRO_CARD_TEMPLATE_FILE) {
+    return { text: await fs.readFile(process.env.FAVRO_CARD_TEMPLATE_FILE, 'utf8'), source: 'FAVRO_CARD_TEMPLATE_FILE' };
+  }
+  try {
+    const text = await fs.readFile(customTemplatePath(), 'utf8');
+    return { text, source: customTemplatePath() };
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  return { text: CARD_TEMPLATE, source: 'built-in default' };
+}
+
+/** Resolve the description from --template, --description or --description-file. */
+async function resolveDescription(options) {
+  const hasTemplate = Boolean(options.template || options.templateFile);
+  const sources = [hasTemplate, options.description !== undefined, Boolean(options.descriptionFile)].filter(
+    Boolean
+  ).length;
+  if (sources > 1) {
+    throw new Error('Use only one of --template, --description, --description-file.');
+  }
+  if (hasTemplate) return (await resolveTemplate(options)).text;
+  if (options.description !== undefined) return String(options.description);
+  if (options.descriptionFile) return await fs.readFile(options.descriptionFile, 'utf8');
+  return undefined;
+}
+
+/** Resolve a column name to its columnId within a widget. */
+async function resolveColumnId(api, widgetCommonId, name) {
+  const columns = await api.columns(widgetCommonId);
+  const lower = String(name).toLowerCase();
+  let hits = columns.filter((c) => String(c.name).toLowerCase() === lower);
+  if (hits.length === 0) hits = columns.filter((c) => String(c.name).toLowerCase().includes(lower));
+  if (hits.length === 1) return hits[0].columnId;
+  if (hits.length === 0) {
+    throw new Error(`No column matches "${name}". Columns: ${columns.map((c) => c.name).join(', ')}.`);
+  }
+  throw new Error(`Several columns match "${name}": ${hits.map((c) => c.name).join(', ')}.`);
+}
+
+function cardUrlFrom(webUrl, organizationId, collectionId, sequentialId) {
+  if (!collectionId) return null;
+  const base = (webUrl || 'https://favro.com').replace(/\/+$/, '');
+  return `${base}/organization/${organizationId}/${collectionId}?card=${encodeURIComponent(sequentialId)}`;
+}
+
+async function fileExists(file) {
+  try {
+    await fs.access(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function commandTemplate(args, options) {
+  const action = args[0] || 'show';
+
+  if (action === 'builtin') {
+    process.stdout.write(CARD_TEMPLATE + '\n');
+    return;
+  }
+
+  if (action === 'info') {
+    const resolved = await resolveTemplate(options);
+    const file = customTemplatePath();
+    process.stdout.write(`Active template source: ${resolved.source}\n`);
+    process.stdout.write(`Active template length: ${resolved.text.length} chars\n`);
+    process.stdout.write(`Built-in captured:      ${CARD_TEMPLATE_CAPTURED} from ${CARD_TEMPLATE_SOURCE}\n`);
+    process.stdout.write(`Built-in length:        ${CARD_TEMPLATE.length} chars\n`);
+    process.stdout.write(`Editable copy:          ${file} (${(await fileExists(file)) ? 'present' : 'not saved'})\n`);
+    return;
+  }
+
+  if (action === 'save') {
+    const resolved = await resolveTemplate(options);
+    const file = customTemplatePath();
+    if ((await fileExists(file)) && !options.force) {
+      process.stderr.write(`${file} exists. Re-run "favro template save --force" to overwrite it.\n`);
+      process.exitCode = 2;
+      return;
+    }
+    await fs.mkdir(configDir(), { recursive: true, mode: 0o700 });
+    await fs.writeFile(file, resolved.text, { mode: 0o600 });
+    process.stdout.write(`Saved the template to ${file}\n`);
+    process.stdout.write('Edit that file to change what "--template" emits.\n');
+    return;
+  }
+
+  if (action === 'sync') {
+    await commandTemplateSync(options);
+    return;
+  }
+
+  if (action !== 'show') {
+    throw new Error(
+      `Unknown template action: ${action}. Use show, builtin, info, save or sync.`
+    );
+  }
+
+  const resolved = await resolveTemplate(options);
+  process.stderr.write(`template source: ${resolved.source}\n`);
+  process.stdout.write(resolved.text + '\n');
+}
+
+/**
+ * Sync the saved template from a board. It creates one temporary card on the
+ * board, reads the template Favro applied, then deletes the card. It writes to
+ * a shared board, so it needs --yes. If the board has no default template, it
+ * keeps the existing template instead of saving an empty one.
+ */
+async function commandTemplateSync(options) {
+  if (!options.board) throw new Error('Give --board <name, id or URL> to sync the template from.');
+
+  if (!options.yes) {
+    process.stderr.write(
+      'Refusing to sync. This creates one temporary card on the board and then\n' +
+        'deletes it, to read the template the board applies. Re-run with --yes.\n'
+    );
+    process.exitCode = 2;
+    return;
+  }
+
+  const { api, credentials } = await makeApi(options);
+  if (!credentials.organizationId) {
+    throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
+  }
+
+  const board = await resolveBoard(api, options.board);
+  if (board.kind !== 'widget') {
+    throw new Error(`--board must be a board, not a collection. "${board.name}" is a collection.`);
+  }
+
+  const probeName = 'favrocli template sync - delete me';
+  let created = null;
+  let description = '';
+  try {
+    created = await api.createCard({ name: probeName, widgetCommonId: board.id, descriptionFormat: 'markdown' });
+    if (!created?.cardId) throw new Error('No cardId returned; aborting.');
+    const read = await api.request('/cards/' + created.cardId, { query: { descriptionFormat: 'markdown' } });
+    // Only continue if the card we read is the one we created.
+    if (read.cardId !== created.cardId || read.cardCommonId !== created.cardCommonId || read.name !== probeName) {
+      throw new Error('SAFETY: the read card does not match the created one.');
+    }
+    description = read.detailedDescription || '';
+  } finally {
+    if (created?.cardId) {
+      try {
+        await api.request('/cards/' + created.cardId, { method: 'DELETE', query: { everywhere: true } });
+      } catch (error) {
+        process.stderr.write(
+          `WARNING: could not delete the probe card. Delete it by hand: cardId ${created.cardId} ` +
+            `seq ${created.sequentialId} (HTTP ${error.status}).\n`
+        );
+      }
+    }
+  }
+
+  if (!description.trim()) {
+    process.stderr.write(
+      `The board "${board.name}" has no default card template. Nothing to sync.\n` +
+        'Kept the existing template. Use --template only where a board has no default.\n'
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  const file = customTemplatePath();
+  await fs.mkdir(configDir(), { recursive: true, mode: 0o700 });
+  await fs.writeFile(file, description, { mode: 0o600 });
+  process.stdout.write(`Synced the template from ${board.name} (${description.length} chars).\n`);
+  process.stdout.write(`Saved to ${file}. "--template" now uses it.\n`);
+}
+
+async function commandCreate(options) {
+  if (!options.board) throw new Error('Give --board <name, id or URL>.');
+  const name = options.name || options.title;
+  if (!name) throw new Error('Give --name <text> for the card title.');
+  const description = await resolveDescription(options);
+  const tags = asArray(options.tag);
+
+  // A create writes to a shared board. Require an explicit --yes.
+  if (!options.yes) {
+    process.stderr.write(
+      'Refusing to create. This writes a new card to a shared board.\n' +
+        'Re-run with --yes to confirm.\n'
+    );
+    process.exitCode = 2;
+    return;
+  }
+
+  const { api, credentials } = await makeApi(options);
+  if (!credentials.organizationId) {
+    throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
+  }
+
+  const board = await resolveBoard(api, options.board);
+  if (board.kind !== 'widget') {
+    throw new Error(
+      `--board must be a board, not a collection. "${board.name}" is a collection. ` +
+        'Pass a board name, a widget id, or a board URL of a single board.'
+    );
+  }
+  const widgetCommonId = board.id;
+
+  const body = { name, widgetCommonId, descriptionFormat: 'markdown' };
+  if (options.column) body.columnId = await resolveColumnId(api, widgetCommonId, options.column);
+  if (description !== undefined) body.detailedDescription = description;
+  if (tags.length) body.tags = tags;
+
+  const created = await api.createCard(body);
+
+  const widget = await api.widget(widgetCommonId).catch(() => null);
+  const collectionId = widget?.collectionIds?.[0] || null;
+  const url = cardUrlFrom(credentials.webUrl, created.organizationId, collectionId, created.sequentialId);
+
+  const result = {
+    sequentialId: created.sequentialId,
+    cardId: created.cardId,
+    cardCommonId: created.cardCommonId,
+    board: board.name,
+    url,
+  };
+  if (options.json) {
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    return;
+  }
+  process.stdout.write(`Created card ${created.sequentialId} on ${board.name}.\n`);
+  process.stdout.write(`cardId: ${created.cardId}\n`);
+  process.stdout.write(`card:   ${url || '(no link)'}\n`);
+}
+
+async function commandUpdate(args, options) {
+  const cardArg = args[0];
+  if (!cardArg) throw new Error('Give a card: favro update <CARD> [--name ...] [--template] --yes');
+  const cardId = extractCardId(cardArg);
+  const name = options.name || options.title;
+  const description = await resolveDescription(options);
+
+  if (!name && description === undefined) {
+    throw new Error('Nothing to update. Give --name, --description, --description-file, or --template.');
+  }
+
+  if (!options.yes) {
+    process.stderr.write(
+      'Refusing to update. This changes a card on a shared board.\n' +
+        `The card is ${cardId}. Re-run with --yes to confirm.\n`
+    );
+    process.exitCode = 2;
+    return;
+  }
+
+  const { api, credentials } = await makeApi(options);
+  if (!credentials.organizationId) {
+    throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
+  }
+
+  const cards = await api.cardsBySequentialId(cardId);
+  if (cards.length === 0) {
+    throw new Error(`Card not found: ${cardId}. The tool did not change anything.`);
+  }
+  const card = cards[0];
+
+  const body = {};
+  if (name) body.name = name;
+  if (description !== undefined) {
+    body.detailedDescription = description;
+    body.descriptionFormat = 'markdown';
+  }
+
+  const updated = await api.updateCard(card.cardId, body);
+
+  const result = {
+    sequentialId: card.sequentialId,
+    cardId: card.cardId,
+    cardCommonId: card.cardCommonId,
+    changed: Object.keys(body),
+  };
+  if (options.json) {
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    return;
+  }
+  process.stdout.write(`Updated card ${card.sequentialId}. Changed: ${result.changed.join(', ')}.\n`);
+}
+
+async function commandComment(args, options) {
+  const cardArg = args[0];
+  if (!cardArg) {
+    throw new Error('Give a card: favro comment <CARD> --body <text> --yes');
+  }
+  const cardId = extractCardId(cardArg);
+
+  // Read the comment body from --body or --body-file. Exactly one is required.
+  if (options.body !== undefined && options.bodyFile) {
+    throw new Error('Use either --body or --body-file, not both.');
+  }
+  let body;
+  if (options.body !== undefined) {
+    body = options.body;
+  } else if (options.bodyFile) {
+    body = await fs.readFile(options.bodyFile, 'utf8');
+  } else {
+    throw new Error('Give the comment text with --body <text> or --body-file <path>.');
+  }
+  body = body.replace(/\s+$/, '');
+  if (!body.trim()) throw new Error('The comment body is empty.');
+
+  // A comment writes to a shared board. Require an explicit --yes.
+  if (!options.yes) {
+    process.stderr.write(
+      'Refusing to post. This writes a comment to a shared board.\n' +
+        `The card is ${cardId}. Re-run with --yes to confirm.\n`
+    );
+    process.exitCode = 2;
+    return;
+  }
+
+  const { api, credentials } = await makeApi(options);
+  if (!credentials.organizationId) {
+    throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
+  }
+
+  // Resolve the card first, so a wrong id fails before any write.
+  const cards = await api.cardsBySequentialId(cardId);
+  if (cards.length === 0) {
+    throw new Error(`Card not found: ${cardId}. The tool did not post anything.`);
+  }
+  const card = cards[0];
+
+  // Build the deep link from the card's collection, if it is known.
+  let collectionId = null;
+  for (const entity of cards) {
+    if (!entity.widgetCommonId) continue;
+    const widget = await api.widget(entity.widgetCommonId);
+    if (widget?.collectionIds?.length) {
+      collectionId = widget.collectionIds[0];
+      break;
+    }
+  }
+  const webUrl = (api.webUrl || 'https://favro.com').replace(/\/+$/, '');
+  const cardUrl = collectionId
+    ? `${webUrl}/organization/${card.organizationId}/${collectionId}?card=${encodeURIComponent(cardId)}`
+    : null;
+
+  const result = await api.createComment(card.cardCommonId, body);
+
+  if (options.json) {
+    process.stdout.write(
+      JSON.stringify(
+        {
+          cardId,
+          cardCommonId: card.cardCommonId,
+          commentId: result.commentId,
+          created: result.created || null,
+          cardUrl,
+        },
+        null,
+        2
+      ) + '\n'
+    );
+    return;
+  }
+
+  process.stdout.write(`Comment posted to ${cardId} (${card.name}).\n`);
+  process.stdout.write(`commentId: ${result.commentId}\n`);
+  process.stdout.write(`card:      ${cardUrl || '(no link)'}\n`);
+}
+
+async function main() {
+  const { positional, options } = parseArguments(process.argv.slice(2));
+  const command = positional[0];
+
+  if (options.version || command === 'version') {
+    process.stdout.write(`favro ${VERSION}\n`);
+    return;
+  }
+
+  if (command === 'help' || options.help || !command) {
+    const wantsLlm = options.llm || positional[1] === 'llm' || positional[1] === '--llm';
+    process.stdout.write(wantsLlm ? LLM_HELP : USAGE);
+    return;
+  }
+
+  switch (command) {
+    case 'login':
+      return commandLogin(options);
+    case 'logout':
+      return commandLogout();
+    case 'whoami':
+      return commandWhoami(options);
+    case 'orgs':
+    case 'organizations':
+      return commandOrgs(options);
+    case 'list':
+      return commandList(options);
+    case 'links':
+      return commandLinks(positional.slice(1), options);
+    case 'template':
+      return commandTemplate(positional.slice(1), options);
+    case 'create':
+      return commandCreate(options);
+    case 'update':
+      return commandUpdate(positional.slice(1), options);
+    case 'comment':
+      return commandComment(positional.slice(1), options);
+    case 'config':
+      return commandConfig(positional.slice(1), options);
+    case 'card':
+    case 'cards':
+      return commandCard(positional.slice(1), options);
+    default:
+      process.stderr.write(`Unknown command: ${command}\n\n${USAGE}`);
+      process.exitCode = 2;
+  }
+}
+
+main().catch((error) => {
+  if (error instanceof FavroError && error.status === 401) {
+    process.stderr.write('Authentication failed. The email, the token or the password is wrong or revoked.\n');
+    process.stderr.write('Run "favro login" again.\n');
+  } else if (error instanceof FavroError && error.status === 403) {
+    process.stderr.write('The Favro API refused the request. Check your access to that organization or board.\n');
+  } else {
+    process.stderr.write(`Error: ${error.message}\n`);
+  }
+  process.exitCode = 1;
+});

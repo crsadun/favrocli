@@ -1,0 +1,6 @@
+node_modules/
+favro-export/
+build/
+dist/
+release/
+*.log
