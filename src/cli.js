@@ -22,10 +22,11 @@ import { DEFAULT_BASE_URL, DEFAULT_WEB_URL } from './api.js';
 import { buildLookup, exportCard } from './export.js';
 import { listCards, resolveBoard } from './list.js';
 import { cardLinks } from './links.js';
+import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry } from './fields.js';
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.1.2';
+const VERSION = '1.2.0';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -36,12 +37,13 @@ Usage:
   favro orgs     [credential options]
   favro config   [show | set <key> <value> | path]
   favro list     --board <name|id|url> [list options] [credential options]
+  favro field list --board <name|id|url> [--json] [credential options]
   favro links <cardId|url> [--board <name|id|url>] [--json] [credential options]
   favro card <cardId|url> [<cardId|url> ...] [options] [credential options]
   favro comment <cardId|url> --body <text> --yes [credential options]
   favro template [show | builtin | info | save [--force] | sync --board <b> --yes]
   favro create --board <name|id> --name <text> [create options] --yes
-  favro update <cardId|url> [--name <text>] [--template] --yes
+  favro update <cardId|url> [--name <text>] [--template] [--field "name=value"] --yes
   favro version
   favro help [--llm]
 
@@ -65,7 +67,15 @@ text on a templated board, create the card, then run
 the template's tasks and custom fields stay on the card.
 
 Update options: --name, --template, --template-file, --description,
-  --description-file, --yes. The card is a sequential id or a URL.
+  --description-file, --field, --yes. The card is a sequential id or a URL.
+  --field "<name>=<value>" sets a custom field. Repeat --field for several.
+  The field is matched by name (case-insensitive) among the board's fields, and
+  the value by name too: a select takes the value name, a rating a number 0-5, a
+  members field a user name or e-mail, a tags field a tag name (comma-separate
+  several). A name that matches several fields (for example several "Status" fields)
+  is refused with the ids listed; use the id in place of the name. An unknown
+  field or a value that is not allowed fails before anything is written.
+  Run "favro field list --board <BOARD>" to see the fields and their values.
 
 Comment options:
   --body <text>        The comment text.
@@ -80,6 +90,13 @@ List options:
   --assignee <name>       Keep cards with an assignee name that contains this text.
   --limit <n>             Show at most n cards.
   --json                  Print the cards as a JSON array on stdout.
+
+Field list options (read only):
+  --board <name|id|url>   The board to read the custom fields from. Required.
+  --json                  Print the fields as a JSON array on stdout.
+  It lists the custom fields in use on the board's cards: name, type, usage
+  count, id, and for a select field its values with their ids. Duplicate names
+  (for example several "Status") each show with their own id.
 
 Give one or more cards. Each one is a sequential id (ABC-1001 or 1001) or a
 full Favro card URL. Add as many as fit on the command line.
@@ -160,6 +177,8 @@ DEFAULTS WHEN AN OPTION IS OMITTED (read this before guessing)
   card <CARD>: omit --out and the cards go to ~/.favrocli/cards.
   list: --board is REQUIRED. Omit --column/--tag/--assignee and no filter runs
     (all cards). Omit --limit and every card is returned.
+  field list: --board is REQUIRED. Omit --json and it prints text. Read only.
+  field list: --board is REQUIRED. Omit --json and it prints text. Read only.
   links <CARD>: omit --board and the tool scans the card's own collections for
     children. An epic's children usually live on another board, so pass --board
     to scan there.
@@ -168,8 +187,11 @@ DEFAULTS WHEN AN OPTION IS OMITTED (read this before guessing)
     the board template is used. Set your own text with "favro update" afterwards.
     On a board with no default template, omit the description options and the
     card is empty. Omit --tag and no tag is added.
-  update <CARD>: it changes only the fields you pass. Omit every one of --name/
-    --template/--description/--description-file and it errors (nothing to do).
+  update <CARD>: it changes only what you pass. Omit every one of --name/
+    --template/--description/--description-file/--field and it errors (nothing to
+    do). --field "name=value" sets a custom field; repeat for several. A field
+    name that matches several fields on the board (several with the same name) is
+    refused with the ids; pass the id. --yes is required.
   comment <CARD>: give exactly one of --body or --body-file.
   template: with no subcommand it prints the active template.
 
@@ -262,10 +284,37 @@ CREATE COMMAND (writes to a shared board)
 UPDATE COMMAND (writes to a shared board)
   favro update <CARD> [--name <text>]
                [--template | --description <text> | --description-file <path>]
-               [--template-file <path>] --yes [--json]
+               [--template-file <path>] [--field "name=value" ...] --yes [--json]
 
-  Changes the card name and/or its description. --yes is required. It resolves
-  the card first, so a wrong id changes nothing.
+  Changes the card name, its description, and/or its custom fields. --yes is
+  required. It resolves the card and every --field before the write, so a wrong
+  id, an unknown field, an ambiguous field name, or a bad value changes nothing.
+  --field "<name>=<value>" sets a custom field. Repeat for several. Matching:
+    - the field by name (case-insensitive) among the board's fields, or by id;
+      a name that matches several fields is REFUSED with the ids (this board has
+      several fields with the same name); pass the id to disambiguate.
+    - the value by type: Single select -> the value name; Multiple select ->
+      comma-separated value names; Rating -> a number 0-5; Number -> a number;
+      Members -> a user name or e-mail (comma-separate several); Tags -> tag
+      names (comma-separated); Text/Date/Link -> the literal; Checkbox/Vote ->
+      true or false. An unknown value lists the allowed ones and writes nothing.
+  "changed" lists what changed, e.g. ["name","field:Business Priority"].
+  Find fields and values with "favro field list --board <BOARD>".
+
+FIELD COMMAND (read only)
+  favro field list --board <BOARD> [--json]
+
+  List the custom fields in use on the board's cards. For each field it prints
+  the name, the type (Single select, Rating, Members, Tags, ...), how many cards
+  use it, and the field id. For a select field it also prints each value with its
+  id. Custom fields are org-level and Favro hides an empty field, so the list is
+  built by scanning the board's cards; a field with no value anywhere will not
+  appear. Duplicate names are real: a board can have several fields with the same name, each with a different id.
+  Plain output: one line per field
+    <name> | <type> | used <N> | id <customFieldId>
+  and, for a select, an indented line of "<value>=<customFieldItemId>" pairs.
+  JSON output (--json): an array of {customFieldId, name, type, enabled,
+  usedOnCards, items:[{customFieldItemId, name}]}.
 
 COMMENT COMMAND (writes to a shared board)
   favro comment <CARD> --body <text> --yes [--json]
@@ -497,6 +546,38 @@ async function commandWhoami(options) {
   if (api.lastRateLimit) {
     const rate = api.lastRateLimit;
     process.stdout.write(`Rate limit:   ${rate.remaining} of ${rate.limit} left, resets ${rate.reset}\n`);
+  }
+}
+
+async function commandField(args, options) {
+  const action = args[0] || 'list';
+  if (action !== 'list') {
+    throw new Error(`Unknown field action: ${action}. Use "favro field list".`);
+  }
+  if (!options.board) throw new Error('Give --board <name, id or URL>.');
+
+  const { api, credentials } = await makeApi(options);
+  if (!credentials.organizationId) {
+    throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
+  }
+
+  const { board, fields } = await listBoardFields({ api, board: options.board });
+
+  // The count note goes to stderr, so stdout stays clean for a pipe.
+  process.stderr.write(`${fields.length} custom field(s) in use on ${board.name}.\n`);
+
+  if (options.json) {
+    process.stdout.write(JSON.stringify(fields, null, 2) + '\n');
+    return;
+  }
+
+  for (const field of fields) {
+    process.stdout.write(
+      `${field.name} | ${field.type} | used ${field.usedOnCards} | id ${field.customFieldId}\n`
+    );
+    if (field.items.length) {
+      process.stdout.write('    ' + field.items.map((i) => `${i.name}=${i.customFieldItemId}`).join('  ') + '\n');
+    }
   }
 }
 
@@ -992,9 +1073,10 @@ async function commandUpdate(args, options) {
   const cardId = extractCardId(cardArg);
   const name = options.name || options.title;
   const description = await resolveDescription(options);
+  const fieldArgs = asArray(options.field);
 
-  if (!name && description === undefined) {
-    throw new Error('Nothing to update. Give --name, --description, --description-file, or --template.');
+  if (!name && description === undefined && fieldArgs.length === 0) {
+    throw new Error('Nothing to update. Give --name, --description, --description-file, --template, or --field.');
   }
 
   if (!options.yes) {
@@ -1018,10 +1100,32 @@ async function commandUpdate(args, options) {
   const card = cards[0];
 
   const body = {};
-  if (name) body.name = name;
+  const changed = [];
+  if (name) {
+    body.name = name;
+    changed.push('name');
+  }
   if (description !== undefined) {
     body.detailedDescription = description;
     body.descriptionFormat = 'markdown';
+    changed.push('detailedDescription');
+  }
+
+  // Resolve every custom field BEFORE the write, so a bad name or value fails
+  // without changing anything.
+  if (fieldArgs.length > 0) {
+    const boardFields = await fieldsForCard(api, cards);
+    const entries = [];
+    for (const arg of fieldArgs) {
+      const eq = String(arg).indexOf('=');
+      if (eq < 0) throw new Error(`--field must be "name=value", got "${arg}".`);
+      const fieldName = String(arg).slice(0, eq).trim();
+      const rawValue = String(arg).slice(eq + 1);
+      const def = resolveField(fieldName, boardFields);
+      entries.push(await buildCustomFieldEntry({ def, rawValue, api }));
+      changed.push('field:' + def.name);
+    }
+    body.customFields = entries;
   }
 
   const updated = await api.updateCard(card.cardId, body);
@@ -1030,7 +1134,7 @@ async function commandUpdate(args, options) {
     sequentialId: card.sequentialId,
     cardId: card.cardId,
     cardCommonId: card.cardCommonId,
-    changed: Object.keys(body),
+    changed,
   };
   if (options.json) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
@@ -1149,6 +1253,9 @@ async function main() {
       return commandOrgs(options);
     case 'list':
       return commandList(options);
+    case 'field':
+    case 'fields':
+      return commandField(positional.slice(1), options);
     case 'links':
       return commandLinks(positional.slice(1), options);
     case 'template':

@@ -1,0 +1,57 @@
+# Changelog
+
+All notable changes to favroclient. Dates are when the work was done.
+
+## 1.2.0 - 2026-09-19
+
+Custom fields.
+
+- `favro field list --board <BOARD> [--json]` — list the custom fields in use on
+  a board's cards: name, type, usage count, id, and, for a select, its values
+  with their ids. Read only. Duplicate names (several fields can share a name) each show with their own id.
+- `favro update <CARD> --field "<name>=<value>" [--field ...] --yes` — set one or
+  more custom fields on a card. The field is matched by name (or id) and the
+  value by name: a select takes the value name, a rating a number 0-5, a members
+  field a user name or e-mail, a tags field tag names. An unknown field, an
+  ambiguous name, or a value that is not allowed fails before anything is
+  written, and lists the valid options.
+
+## 1.1.2 - 2026-09-19
+
+- Document the create-time template collision: on a board with a default card
+  template (My Board), Favro applies the template and ignores the
+  description sent at create. To set your own text, create the card, then
+  `favro update <CARD> --description-file <path>`. Corrected the earlier wording
+  that said the skeleton was doubled; it is discarded.
+
+## 1.1.1 - 2026-09-18
+
+- Help states, for every command, what happens when an option is omitted (the
+  defaults), in both `favro help` and `favro help --llm`.
+
+## 1.1.0 - 2026-09-18
+
+New commands beyond reading a card.
+
+- `favro list --board <BOARD>` — list a board's cards, with column, tag,
+  assignee and limit filters. Read only, paginated.
+- `favro links <CARD>` — show a card's parent, children, dependencies and the
+  cards linked from its description.
+- `favro comment <CARD> --body <text> --yes` — add one comment.
+- `favro create --board <BOARD> --name <TITLE> --yes` — create a card.
+- `favro update <CARD> --yes` — change a card's name or description.
+- `favro template` — print, save or sync the card skeleton.
+- `favro version` — print the version.
+- Writes require `--yes`. Card output defaults to `~/.favrocli/cards`. The config
+  gains a web location for card deep links.
+
+## initial - 2026-09-15
+
+The first version, before version numbers.
+
+- Authenticate to Favro with a personal API token over HTTP Basic
+  (`favro login`, `logout`, `whoami`, `orgs`).
+- `favro card <CARD>` — export a card to Markdown with every image and
+  attachment downloaded next to it, plus a deep link back to Favro.
+- `favro config` — show and set the organization and the Favro locations.
+- Credentials stored under `~/.favrocli`, protected by the user profile.

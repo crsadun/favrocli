@@ -1,4 +1,4 @@
-# favroclient v1.1.2
+# favroclient v1.2.0
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -164,6 +164,28 @@ dependency that is not in the scanned scope shows as `(no access)`. Pass the
 board where it lives to resolve it. A read that fails is skipped; run with
 `--verbose` to see which.
 
+## List a board's custom fields
+
+`favro field list` shows the custom fields in use on a board's cards. It is read
+only. Use it to find a field's id and, for a select field, its value ids.
+
+```powershell
+favro field list --board "My Board"
+favro field list --board "My Board" --json
+```
+
+Plain output is one line per field:
+
+```
+<name> | <type> | used <N> | id <customFieldId>
+    <value>=<customFieldItemId>  <value>=<customFieldItemId>   (for a select)
+```
+
+Custom fields are org-level, and Favro hides an empty field on a card, so the
+list is built by scanning the board's cards. A field with no value anywhere does
+not appear. Names can repeat: a board can have several fields with the same name, each with its own id. `--json` prints an array with
+`customFieldId`, `name`, `type`, `enabled`, `usedOnCards` and `items`.
+
 ## The card template
 
 The board's card template pre-fills new cards in the web app. A board that has a
@@ -208,6 +230,8 @@ favro create --board "My Board" --name "Bug X" --column "In progress" --tag Bug 
 favro create --board "My Board" --name "Y" --description-file note.md --yes --json
 favro update ABC-5001 --name "New title" --yes
 favro update ABC-5001 --template --yes
+favro update ABC-6001 --field "Business Priority=High" --yes
+favro update ABC-6001 --field "Rating=4" --field "Reported by=Jane Doe" --yes
 ```
 
 `create` needs a board (a widget), not a collection. On a board with a default
@@ -219,8 +243,16 @@ and fields stay). On a board with no default template, give the description with
 one of `--template`, `--description` or `--description-file`. Repeat `--tag` for
 several tags. `create` prints the new card's sequential id, cardId and URL.
 
-`update` changes the card name and/or description. It resolves the card first, so
-a wrong id changes nothing.
+`update` changes the card name, description, and/or custom fields. It resolves
+the card and every `--field` before the write, so a wrong id, an unknown field,
+an ambiguous field name, or a bad value changes nothing.
+
+`--field "<name>=<value>"` sets a custom field; repeat it for several. The field
+is matched by name (case-insensitive) among the board's fields, or by id. A name
+that matches several fields is refused with the ids — pass the id to pick the right one. The value is matched by
+type: a select takes the value name, a rating a number 0-5, a members field a
+user name or e-mail, a tags field tag names (comma-separate several). Run `favro
+field list --board <BOARD>` to see the fields and their allowed values.
 
 ## Add a comment
 
@@ -371,6 +403,7 @@ src/config.js    Credential store (base64, file permissions), env fallback
 src/api.js       HTTP client: auth, headers, pagination, rate limit back off
 src/list.js      Resolves a board and lists its cards
 src/links.js     Parent, children, dependencies and description links
+src/fields.js    Lists a board's custom fields and builds field updates
 src/template.js  The built-in card skeleton and its capture date
 src/assets.js    Finds asset URLs, downloads them, rewrites the links
 src/export.js    Builds card.md from the card, the comments and the reference data
