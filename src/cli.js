@@ -72,9 +72,10 @@ Update options: --name, --template, --template-file, --description,
   The field is matched by name (case-insensitive) among the board's fields, and
   the value by name too: a select takes the value name, a rating a number 0-5, a
   members field a user name or e-mail, a tags field a tag name (comma-separate
-  several). A name that matches several fields (for example several "Status" fields)
-  is refused with the ids listed; use the id in place of the name. An unknown
-  field or a value that is not allowed fails before anything is written.
+  several). An empty value clears the field: --field "Business Priority=".
+  A name that matches several fields (for example several "Status" fields) is refused
+  with the ids listed; use the id in place of the name. An unknown field or a
+  value that is not allowed fails before anything is written.
   Run "favro field list --board <BOARD>" to see the fields and their values.
 
 Comment options:
@@ -298,6 +299,8 @@ UPDATE COMMAND (writes to a shared board)
       Members -> a user name or e-mail (comma-separate several); Tags -> tag
       names (comma-separated); Text/Date/Link -> the literal; Checkbox/Vote ->
       true or false. An unknown value lists the allowed ones and writes nothing.
+    - an EMPTY value clears the field: --field "Business Priority=" removes the
+      value (for members and tags it removes what is on the card).
   "changed" lists what changed, e.g. ["name","field:Business Priority"].
   Find fields and values with "favro field list --board <BOARD>".
 
@@ -1115,15 +1118,22 @@ async function commandUpdate(args, options) {
   // without changing anything.
   if (fieldArgs.length > 0) {
     const boardFields = await fieldsForCard(api, cards);
+    // The current value of each field on the card, so clearing members/tags can
+    // remove what is there.
+    const currentByField = new Map();
+    for (const entry of cards.flatMap((x) => x.customFields || [])) {
+      if (!currentByField.has(entry.customFieldId)) currentByField.set(entry.customFieldId, entry);
+    }
     const entries = [];
     for (const arg of fieldArgs) {
       const eq = String(arg).indexOf('=');
-      if (eq < 0) throw new Error(`--field must be "name=value", got "${arg}".`);
+      if (eq < 0) throw new Error(`--field must be "name=value" (use "name=" to clear), got "${arg}".`);
       const fieldName = String(arg).slice(0, eq).trim();
       const rawValue = String(arg).slice(eq + 1);
       const def = resolveField(fieldName, boardFields);
-      entries.push(await buildCustomFieldEntry({ def, rawValue, api }));
-      changed.push('field:' + def.name);
+      const current = currentByField.get(def.customFieldId) || null;
+      entries.push(await buildCustomFieldEntry({ def, rawValue, api, current }));
+      changed.push('field:' + def.name + (rawValue.trim() === '' ? ' (cleared)' : ''));
     }
     body.customFields = entries;
   }

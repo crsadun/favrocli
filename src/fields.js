@@ -95,9 +95,14 @@ export function resolveField(fieldName, boardFields) {
  * value string. It resolves value names to ids and validates by type. It throws
  * a clear error before any write when the value is not allowed.
  */
-export async function buildCustomFieldEntry({ def, rawValue, api }) {
+export async function buildCustomFieldEntry({ def, rawValue, api, current = null }) {
   const id = def.customFieldId;
   const value = String(rawValue).trim();
+  // An empty value clears the field. Each type needs its own "empty" shape,
+  // measured against the API (a single-select clears with value:null, not []).
+  const clearing = value === '';
+  const currentIds = Array.isArray(current?.value) ? current.value : [];
+
   // A board-field object (from listBoardFields) carries "items"; a raw API
   // definition carries "customFieldItems". Accept either.
   const items = def.items || def.customFieldItems || [];
@@ -116,20 +121,26 @@ export async function buildCustomFieldEntry({ def, rawValue, api }) {
 
   switch (def.type) {
     case 'Single select':
-      return { customFieldId: id, value: [toItemId(value)] };
+      return { customFieldId: id, value: clearing ? null : [toItemId(value)] };
     case 'Multiple select':
-      return { customFieldId: id, value: parts(value).map(toItemId) };
+      return { customFieldId: id, value: clearing ? null : parts(value).map(toItemId) };
     case 'Rating': {
+      // Clearing uses total:0 (total:null is rejected by the API).
+      if (clearing) return { customFieldId: id, total: 0 };
       const n = Number(value);
       if (!Number.isInteger(n) || n < 0 || n > 5) throw new Error(`"${def.name}" is a rating 0-5, got "${value}".`);
       return { customFieldId: id, total: n };
     }
     case 'Number': {
+      if (clearing) return { customFieldId: id, total: 0 };
       const n = Number(value);
       if (!Number.isFinite(n)) throw new Error(`"${def.name}" takes a number, got "${value}".`);
       return { customFieldId: id, total: n };
     }
     case 'Members': {
+      // Verified shape: members:{addUserIds, removeUserIds}. Reading returns
+      // value:[userId]. Clearing removes the current user ids.
+      if (clearing) return { customFieldId: id, members: { addUserIds: [], removeUserIds: currentIds } };
       const users = await api.users();
       const ids = parts(value).map((token) => {
         const exact = users.filter(
@@ -142,20 +153,24 @@ export async function buildCustomFieldEntry({ def, rawValue, api }) {
         if (hits.length === 0) throw new Error(`No user matches "${token}" for "${def.name}".`);
         throw new Error(`"${token}" matches several users for "${def.name}": ${hits.map((u) => u.name).join(', ')}.`);
       });
-      return { customFieldId: id, members: { add: ids, remove: [] } };
+      return { customFieldId: id, members: { addUserIds: ids, removeUserIds: [] } };
     }
     case 'Tags':
-      // Favro resolves tag names in the add list.
-      return { customFieldId: id, tags: { add: parts(value), remove: [] } };
+      // Verified shape: tags:{addTags (names), removeTagIds (ids)}. Reading
+      // returns value:[tagId]. addTags resolves names to tags. Clearing removes
+      // the current tag ids.
+      if (clearing) return { customFieldId: id, tags: { addTags: [], removeTagIds: currentIds } };
+      return { customFieldId: id, tags: { addTags: parts(value), removeTagIds: [] } };
     case 'Text':
-      return { customFieldId: id, value };
+      return { customFieldId: id, value: clearing ? null : value };
     case 'Link':
-      return { customFieldId: id, link: { url: value } };
+      return { customFieldId: id, link: clearing ? null : { url: value } };
     case 'Date':
-      return { customFieldId: id, value };
+      return { customFieldId: id, value: clearing ? null : value };
     case 'Checkbox':
     case 'Voting':
     case 'Vote': {
+      if (clearing) return { customFieldId: id, value: false };
       const yes = ['true', 'yes', '1', 'ja', 'on'].includes(value.toLowerCase());
       const no = ['false', 'no', '0', 'nei', 'off'].includes(value.toLowerCase());
       if (!yes && !no) throw new Error(`"${def.name}" takes true or false, got "${value}".`);
