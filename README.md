@@ -1,4 +1,4 @@
-# favroclient v1.1.1
+# favroclient v1.1.2
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -167,10 +167,15 @@ board where it lives to resolve it. A read that fails is skipped; run with
 ## The card template
 
 The board's card template pre-fills new cards in the web app. A board that has a
-default card template also applies it to cards created over the API. My Board has one, so `favro create` there already gets the skeleton, and you should
-**not** add `--template` (it would double the skeleton). A board with no default
-template starts empty; use `--template` for that case. This tool ships the
-skeleton and can emit it.
+default card template also applies it to cards created over the API, and it
+**ignores the description you send at create**. My Board has one, so
+`favro create` there gets the board skeleton and **drops** any `--template`,
+`--description` or `--description-file` you pass (it is discarded, not doubled).
+A board with no default template starts empty; use `--template` for that case.
+To set your own text on a templated board, create the card, then
+`favro update <CARD> --description-file <path>` — update replaces the description
+(the template's tasks and custom fields stay). This tool ships the skeleton and
+can emit it.
 
 ```powershell
 favro template                 # print the active skeleton
@@ -206,11 +211,13 @@ favro update ABC-5001 --template --yes
 ```
 
 `create` needs a board (a widget), not a collection. On a board with a default
-card template (like My Board) Favro adds the skeleton itself, so create
-**without** `--template`. Use `--template` only on a board with no default
-template, or to force a specific skeleton. Give the description with one of
-`--template`, `--description` or `--description-file`. Repeat `--tag` for several
-tags. `create` prints the new card's sequential id, cardId and URL.
+card template (like My Board) Favro applies the template and **ignores**
+any `--template`, `--description` or `--description-file` you pass at create. To
+set your own text there, create the card, then `favro update <CARD>
+--description-file <path>` (update replaces the description; the template's tasks
+and fields stay). On a board with no default template, give the description with
+one of `--template`, `--description` or `--description-file`. Repeat `--tag` for
+several tags. `create` prints the new card's sequential id, cardId and URL.
 
 `update` changes the card name and/or description. It resolves the card first, so
 a wrong id changes nothing.

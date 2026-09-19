@@ -25,7 +25,7 @@ import { cardLinks } from './links.js';
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.1.1';
+const VERSION = '1.1.2';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -56,10 +56,13 @@ Create options:
   --tag <name>            Add a tag. Repeat --tag for several.
   --yes                   Confirm the write. Required. The board is shared.
 
-Note: if the board has a default card template, Favro adds it to the new card by
-itself. On My Board it does. So run "favro create" WITHOUT --template
-there, or you get the skeleton twice. Use --template only on a board that has no
-default template, or to force a specific skeleton.
+Note: if the board has a default card template, Favro applies it and IGNORES the
+description you send at create. On My Board it does: --template,
+--description and --description-file are all dropped, and the board template is
+used. Use --template only on a board with no default template. To set your own
+text on a templated board, create the card, then run
+"favro update <CARD> --description-file <path>". Update replaces the description;
+the template's tasks and custom fields stay on the card.
 
 Update options: --name, --template, --template-file, --description,
   --description-file, --yes. The card is a sequential id or a URL.
@@ -110,9 +113,10 @@ When an option is omitted:
     is required. --limit: all cards.
   - links --board: scans the card's own collections. Pass --board for an epic
     whose children are on another board.
-  - create --column: the board's default column. create with no description
-    option: no description from the tool, but a board default template still
-    fills it (My Board does). --tag: no tag.
+  - create --column: the board's default column. On a board with a default
+    template (My Board), any description you pass at create is ignored
+    and the board template is used; set your own text with "favro update" after.
+    --tag: no tag.
   - update: only the fields you pass change; pass at least one.
 
 Order of precedence: command line, then environment, then stored credentials.
@@ -160,10 +164,10 @@ DEFAULTS WHEN AN OPTION IS OMITTED (read this before guessing)
     children. An epic's children usually live on another board, so pass --board
     to scan there.
   create: --board and --name are REQUIRED. Omit --column and Favro uses the
-    board's default column. Omit --template/--description/--description-file and
-    the tool sends no description, BUT a board that has a default card template
-    still fills it (My Board does), so do NOT add --template there.
-    Omit --tag and no tag is added.
+    board's default column. On a board with a default card template (My Board), the description you pass at create is IGNORED (dropped, not doubled);
+    the board template is used. Set your own text with "favro update" afterwards.
+    On a board with no default template, omit the description options and the
+    card is empty. Omit --tag and no tag is added.
   update <CARD>: it changes only the fields you pass. Omit every one of --name/
     --template/--description/--description-file and it errors (nothing to do).
   comment <CARD>: give exactly one of --body or --body-file.
@@ -244,11 +248,16 @@ CREATE COMMAND (writes to a shared board)
 
   --board must be a board (widget), not a collection. --yes is required; without
   it the tool refuses and creates nothing (exit 2).
-  IMPORTANT about the template: if the board has a default card template, Favro
-  applies it to the new card by itself, even over the API. My Board has
-  one. So on such a board, create WITHOUT --template; adding --template gives the
-  skeleton twice. Use --template only on a board with no default template.
-  It prints the new card's sequentialId, cardId and URL.
+  TEMPLATE COLLISION (measured 2026-09-19): if the board has a default card
+  template, Favro applies it and IGNORES the description you pass at create.
+  My Board does this: --template, --description and --description-file
+  are DROPPED; the new card gets the board template, not your text. It is not
+  doubled, it is discarded. So on such a board do not pass a description at
+  create. To set your own text, create the card, then run
+  "favro update <CARD> --description-file <path>": update REPLACES the description
+  text, though the template's tasks and custom fields stay on the card.
+  On a board with NO default template, create uses the description you pass, or
+  --template for the skeleton. It prints the new card's sequentialId, cardId, URL.
 
 UPDATE COMMAND (writes to a shared board)
   favro update <CARD> [--name <text>]
