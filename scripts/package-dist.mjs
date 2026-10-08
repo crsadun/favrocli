@@ -33,12 +33,26 @@ file, with the images downloaded next to it. An LLM can then read the file.
 
 ## 1. Install
 
-1. Copy this "favrocli" folder to your machine, for example C:\\Tools\\favrocli.
-2. Open a terminal in that folder.
-3. Optional: add the folder to your PATH, so you can type "favro" anywhere.
+Run the installer for your system. It checks Node.js and offers to install it,
+asks for a folder, copies the files there, puts the folder on the PATH, and
+tests the result.
 
-The examples below use "favro.cmd". In PowerShell use ".\\favro.ps1". In Git
-Bash use "./favro".
+- Windows: double-click install.cmd, or run it from a terminal. The default
+  folder is C:\\tools\\favrocli. Without administrator rights it changes your
+  own PATH. To change the PATH for all users, right-click install.cmd and
+  choose "Run as administrator".
+- macOS and Linux: open a terminal in this folder and run: bash install.sh
+  The default folder is ~/tools/favrocli. Do not use sudo.
+
+Then open a new terminal and run: favro version
+
+To install by hand: copy this folder, add it to your PATH, and on macOS or
+Linux run "chmod +x favro". Without the PATH, use "favro.cmd" in cmd,
+".\\favro.ps1" in PowerShell and "./favro" in a bash or zsh terminal.
+
+The examples below use "favro.cmd". After the install, "favro" works in every
+terminal. On macOS and Linux the settings live in ~/.favrocli, not in
+%USERPROFILE%\\.favrocli.
 
 ## 2. Create a personal API token
 
@@ -134,6 +148,15 @@ async function main() {
   }
   await fs.copyFile(path.join(projectDir, 'README.md'), path.join(stageDir, 'README.md'));
   await fs.writeFile(path.join(stageDir, 'INSTALL.md'), INSTALL);
+  for (const name of ['install.cmd', 'install.ps1', 'install.sh']) {
+    await fs.copyFile(path.join(projectDir, 'scripts', 'install', name), path.join(stageDir, name));
+  }
+  // bash on macOS fails on a carriage return. A checkout with core.autocrlf
+  // can add them, so strip them from the two bash files.
+  for (const name of ['install.sh', 'favro']) {
+    const file = path.join(stageDir, name);
+    await fs.writeFile(file, (await fs.readFile(file, 'utf8')).replace(/\r\n/g, '\n'));
+  }
 
   console.log('3/4  Creating the zip...');
   const zipPath = path.join(releaseDir, 'favrocli.zip');
@@ -154,7 +177,7 @@ async function main() {
   console.log('4/4  Done.');
   const size = (await fs.stat(zipPath)).size;
   console.log(`\nDistributable: ${zipPath}  (${Math.round(size / 1024)} KB)`);
-  console.log('Send this zip. The colleague unzips it, installs Node, then runs "favro.cmd login".');
+  console.log('Send this zip. The colleague unzips it and runs install.cmd (Windows) or "bash install.sh" (macOS, Linux).');
 }
 
 main().catch((error) => {

@@ -1,4 +1,4 @@
-# favroclient v1.2.0
+# favroclient v1.3.0
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -254,7 +254,17 @@ type: a select takes the value name, a rating a number 0-5, a members field a
 user name or e-mail, a tags field tag names (comma-separate several). Run `favro
 field list --board <BOARD>` to see the fields and their allowed values.
 
-## Add a comment
+## Read and add comments
+
+`favro comments` lists the comments on a card with their ids. It is read only.
+
+```powershell
+favro comments ABC-5001
+favro comments ABC-5001 --json
+```
+
+Plain output is one block per comment: `[<commentId>] <author> - <date>` then the
+text. Use the id for a reply.
 
 `favro comment` adds one comment to a card. It writes to a shared board, so it
 needs an explicit `--yes`. Without `--yes` it posts nothing and exits 2.
@@ -262,12 +272,17 @@ needs an explicit `--yes`. Without `--yes` it posts nothing and exits 2.
 ```powershell
 favro comment ABC-5001 --body "Waiting for review" --yes
 favro comment ABC-5001 --body-file C:\temp\note.txt --yes
-favro comment ABC-5001 --body "..." --yes --json
+favro comment ABC-5001 --body "Agreed" --reply EXAMPLECOMMENTID1 --yes
 ```
 
 Give the text with `--body <text>` or `--body-file <path>`, not both. The command
 resolves the card first, so a wrong id fails before any write. It prints the new
 `commentId` and the card URL. It changes nothing else on the card or the board.
+
+**Replies:** Favro card comments are a **flat list** — the API has no threads
+(measured: it ignores every parent/reply field). So `--reply <commentId>` does
+not make a thread. It posts a new comment that **quotes** the parent, so it reads
+as a reply. Get the id from `favro comments <CARD>`.
 
 ### For an LLM agent
 
@@ -418,7 +433,14 @@ npm run package
 ```
 
 It writes `release\favrocli.zip`. The zip holds the bundled tool, the three
-launchers, the `README.md` and an `INSTALL.md`. It carries no credentials.
+launchers, the `README.md`, an `INSTALL.md` and the installers. It carries no
+credentials.
 
-The colleague unzips it, installs Node 20 or newer, then runs `favro.cmd login`
-with their own Favro API token. The `INSTALL.md` in the zip has the steps.
+The colleague unzips it and runs the installer: `install.cmd` on Windows,
+`bash install.sh` on macOS and Linux. The installer checks Node 20 or newer and
+offers to install it (winget or Homebrew), copies the files to a folder
+(default `C:\tools\favrocli` or `~/tools/favrocli`), puts that folder on the
+PATH, and runs `favro version` and `favro help --llm` as a test. On Windows,
+without administrator rights, it changes the user PATH and says how to get the
+machine PATH. Then the colleague runs `favro login` with their own Favro API
+token. The installer sources are in `scripts/install/`.

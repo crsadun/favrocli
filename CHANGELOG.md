@@ -2,6 +2,17 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.3.0 - 2026-10-08
+
+Comments: read and reply.
+
+- `favro comments <CARD> [--json]` — list the comments on a card with their ids,
+  author, date and text. Read only.
+- `favro comment <CARD> --reply <commentId> --body <text> --yes` — reply to a
+  comment. Favro card comments are a flat list with no threads (measured: the API
+  ignores every parent/reply field), so the reply posts a new comment that quotes
+  the parent. A wrong commentId fails before any write.
+
 ## 1.2.0 - 2026-09-19
 
 Custom fields.

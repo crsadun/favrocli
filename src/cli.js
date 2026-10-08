@@ -26,7 +26,7 @@ import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry } f
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -40,7 +40,8 @@ Usage:
   favro field list --board <name|id|url> [--json] [credential options]
   favro links <cardId|url> [--board <name|id|url>] [--json] [credential options]
   favro card <cardId|url> [<cardId|url> ...] [options] [credential options]
-  favro comment <cardId|url> --body <text> --yes [credential options]
+  favro comments <cardId|url> [--json] [credential options]
+  favro comment <cardId|url> --body <text> [--reply <commentId>] --yes [credential options]
   favro template [show | builtin | info | save [--force] | sync --board <b> --yes]
   favro create --board <name|id> --name <text> [create options] --yes
   favro update <cardId|url> [--name <text>] [--template] [--field "name=value"] --yes
@@ -81,8 +82,14 @@ Update options: --name, --template, --template-file, --description,
 Comment options:
   --body <text>        The comment text.
   --body-file <path>   Read the comment text from a file.
+  --reply <commentId>  Quote this comment as a reply. Favro has no threads, so
+                       the tool posts a new comment that quotes the parent.
+                       Get the id with "favro comments <CARD>".
   --yes                Confirm the write. Required. The board is shared.
   --json               Print the new comment id and card URL as JSON.
+
+"favro comments <CARD>" lists the comments on a card with their ids, the author,
+the date and the text. It is read only. Add --json for a JSON array.
 
 List options:
   --board <name|id|url>   The board (widget) or collection to list. Required.
@@ -188,6 +195,9 @@ DEFAULTS WHEN AN OPTION IS OMITTED (read this before guessing)
     the board template is used. Set your own text with "favro update" afterwards.
     On a board with no default template, omit the description options and the
     card is empty. Omit --tag and no tag is added.
+  comments <CARD>: read only; omit --json for text. comment <CARD>: omit --reply
+    for a normal top-level comment. --reply <commentId> quotes a comment, because
+    Favro has no threads. --yes is required to post.
   update <CARD>: it changes only what you pass. Omit every one of --name/
     --template/--description/--description-file/--field and it errors (nothing to
     do). --field "name=value" sets a custom field; repeat for several. A field
@@ -319,15 +329,29 @@ FIELD COMMAND (read only)
   JSON output (--json): an array of {customFieldId, name, type, enabled,
   usedOnCards, items:[{customFieldItemId, name}]}.
 
+COMMENTS COMMAND (read only)
+  favro comments <CARD> [--json]
+
+  List the comments on a card with their ids, in date order. Plain output per
+  comment: "[<commentId>] <author> - <ISO date>" then the text. JSON output
+  (--json): an array of {commentId, author, userId, created, lastUpdated,
+  comment, attachments}. Use it to get a commentId for "comment --reply".
+
 COMMENT COMMAND (writes to a shared board)
-  favro comment <CARD> --body <text> --yes [--json]
+  favro comment <CARD> --body <text> [--reply <commentId>] --yes [--json]
   favro comment <CARD> --body-file <path> --yes [--json]
 
   CARD      A sequential id or a full Favro card URL.
   --body / --body-file   The comment text. Give exactly one.
+  --reply <commentId>    Quote this comment as a reply. IMPORTANT: Favro card
+            comments are a FLAT list with no threads (measured: the API ignores
+            every parent/reply field). So --reply does NOT make a thread; it
+            posts a new top-level comment that quotes the parent's text. Get the
+            id with "favro comments <CARD>". A wrong id fails before any write.
   --yes     Required. Without it the tool refuses and posts nothing (exit 2).
   It adds one comment and changes nothing else. It prints the new commentId and
-  the card URL, or a JSON object with commentId, cardCommonId, created, cardUrl.
+  the card URL, or a JSON object with commentId, repliedTo, cardCommonId,
+  created, cardUrl.
   Do not post a comment unless the user asked for that exact comment.
 
 OUTPUT LAYOUT
@@ -1153,6 +1177,48 @@ async function commandUpdate(args, options) {
   process.stdout.write(`Updated card ${card.sequentialId}. Changed: ${result.changed.join(', ')}.\n`);
 }
 
+async function commandComments(args, options) {
+  const cardArg = args[0];
+  if (!cardArg) throw new Error('Give a card: favro comments <CARD>');
+  const cardId = extractCardId(cardArg);
+
+  const { api, credentials } = await makeApi(options);
+  if (!credentials.organizationId) {
+    throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
+  }
+
+  const cards = await api.cardsBySequentialId(cardId);
+  if (cards.length === 0) throw new Error(`Card not found: ${cardId}.`);
+  const card = cards[0];
+
+  const comments = await api.comments(card.cardCommonId);
+  comments.sort((a, b) => new Date(a.created || 0) - new Date(b.created || 0));
+  const users = await api.users().catch(() => []);
+  const nameById = new Map(users.map((u) => [u.userId, u.name]));
+
+  const rows = comments.map((c) => ({
+    commentId: c.commentId,
+    author: nameById.get(c.userId) || c.userId,
+    userId: c.userId,
+    created: c.created || null,
+    lastUpdated: c.lastUpdated || null,
+    comment: c.comment || '',
+    attachments: (c.attachments || []).length,
+  }));
+
+  process.stderr.write(`${rows.length} comment(s) on ${cardId} (${card.name}).\n`);
+  if (options.json) {
+    process.stdout.write(JSON.stringify(rows, null, 2) + '\n');
+    return;
+  }
+  for (const row of rows) {
+    const edited = row.lastUpdated ? ' (edited)' : '';
+    const files = row.attachments ? ` [${row.attachments} attachment(s)]` : '';
+    process.stdout.write(`[${row.commentId}] ${row.author} - ${row.created || '?'}${edited}${files}\n`);
+    process.stdout.write((row.comment.trim() || '(empty)') + '\n\n');
+  }
+}
+
 async function commandComment(args, options) {
   const cardArg = args[0];
   if (!cardArg) {
@@ -1197,6 +1263,28 @@ async function commandComment(args, options) {
   }
   const card = cards[0];
 
+  // Optional reply. Favro card comments are a flat list, so this is not a true
+  // thread: it posts a new comment that quotes the parent. It needs the parent's
+  // commentId (see "favro comments <CARD>").
+  let repliedTo = null;
+  if (options.reply) {
+    const existing = await api.comments(card.cardCommonId);
+    const parent = existing.find((c) => c.commentId === options.reply);
+    if (!parent) {
+      throw new Error(
+        `No comment with id ${options.reply} on ${cardId}. Run "favro comments ${cardId}" to see the ids.`
+      );
+    }
+    const users = await api.users().catch(() => []);
+    const author = users.find((u) => u.userId === parent.userId)?.name || parent.userId;
+    const quoted = String(parent.comment || '')
+      .split(/\r?\n/)
+      .map((line) => '> ' + line)
+      .join('\n');
+    body = `> ${author} wrote:\n${quoted}\n\n${body}`;
+    repliedTo = parent.commentId;
+  }
+
   // Build the deep link from the card's collection, if it is known.
   let collectionId = null;
   for (const entity of cards) {
@@ -1221,6 +1309,7 @@ async function commandComment(args, options) {
           cardId,
           cardCommonId: card.cardCommonId,
           commentId: result.commentId,
+          repliedTo,
           created: result.created || null,
           cardUrl,
         },
@@ -1232,6 +1321,7 @@ async function commandComment(args, options) {
   }
 
   process.stdout.write(`Comment posted to ${cardId} (${card.name}).\n`);
+  if (repliedTo) process.stdout.write(`(quoted reply to ${repliedTo}; Favro has no threads)\n`);
   process.stdout.write(`commentId: ${result.commentId}\n`);
   process.stdout.write(`card:      ${cardUrl || '(no link)'}\n`);
 }
@@ -1274,6 +1364,8 @@ async function main() {
       return commandCreate(options);
     case 'update':
       return commandUpdate(positional.slice(1), options);
+    case 'comments':
+      return commandComments(positional.slice(1), options);
     case 'comment':
       return commandComment(positional.slice(1), options);
     case 'config':
