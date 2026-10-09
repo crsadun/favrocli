@@ -2,6 +2,16 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.4.0 - 2026-10-09
+
+Assignees.
+
+- `favro update <CARD> --assign "<user>" --unassign "<user>" --yes` — add or
+  remove a card's assignees. The user is a name or an e-mail, matched
+  case-insensitively; repeat either for several. Verified against the live API
+  (`addAssignmentIds` / `removeAssignmentIds`). An assignee is the person on the
+  card, not the "Reported by" custom field.
+
 ## 1.3.0 - 2026-10-08
 
 Comments: read and reply.

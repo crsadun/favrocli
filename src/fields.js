@@ -91,6 +91,24 @@ export function resolveField(fieldName, boardFields) {
 }
 
 /**
+ * Resolve a user token (name or e-mail) to a userId, case-insensitively. An
+ * e-mail or exact name wins; otherwise a name that contains the text. A token
+ * that matches several users is refused with their names.
+ */
+export function resolveUserId(users, token) {
+  const text = String(token).trim();
+  const exact = users.filter(
+    (u) =>
+      String(u.email || '').toLowerCase() === text.toLowerCase() ||
+      String(u.name || '').toLowerCase() === text.toLowerCase()
+  );
+  const hits = exact.length ? exact : users.filter((u) => String(u.name || '').toLowerCase().includes(text.toLowerCase()));
+  if (hits.length === 1) return hits[0].userId;
+  if (hits.length === 0) throw new Error(`No user matches "${text}".`);
+  throw new Error(`"${text}" matches several users: ${hits.map((u) => u.name).join(', ')}.`);
+}
+
+/**
  * Build the customFields entry for PUT /cards from a field definition and a raw
  * value string. It resolves value names to ids and validates by type. It throws
  * a clear error before any write when the value is not allowed.

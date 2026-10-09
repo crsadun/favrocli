@@ -1,4 +1,4 @@
-# favroclient v1.3.0
+# favroclient v1.4.0
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -232,6 +232,8 @@ favro update ABC-5001 --name "New title" --yes
 favro update ABC-5001 --template --yes
 favro update ABC-6001 --field "Business Priority=High" --yes
 favro update ABC-6001 --field "Rating=4" --field "Reported by=Jane Doe" --yes
+favro update ABC-6001 --assign "Cristiano Sadun" --yes
+favro update ABC-6001 --unassign "alex@example.com" --yes
 ```
 
 `create` needs a board (a widget), not a collection. On a board with a default
@@ -243,9 +245,15 @@ and fields stay). On a board with no default template, give the description with
 one of `--template`, `--description` or `--description-file`. Repeat `--tag` for
 several tags. `create` prints the new card's sequential id, cardId and URL.
 
-`update` changes the card name, description, and/or custom fields. It resolves
-the card and every `--field` before the write, so a wrong id, an unknown field,
-an ambiguous field name, or a bad value changes nothing.
+`update` changes the card name, description, custom fields, and/or assignees. It
+resolves the card and every `--field`, `--assign` and `--unassign` before the
+write, so a wrong id, an unknown field, an ambiguous name, or a bad value changes
+nothing.
+
+`--assign "<user>"` adds an assignee; `--unassign "<user>"` removes one. The user
+is a name or an e-mail (case-insensitive); repeat either for several. An assignee
+is the person on the card, which is **not** the `Reported by` custom field (set that
+with `--field "Reported by=..."`).
 
 `--field "<name>=<value>"` sets a custom field; repeat it for several. The field
 is matched by name (case-insensitive) among the board's fields, or by id. A name

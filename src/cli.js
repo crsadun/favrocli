@@ -22,11 +22,11 @@ import { DEFAULT_BASE_URL, DEFAULT_WEB_URL } from './api.js';
 import { buildLookup, exportCard } from './export.js';
 import { listCards, resolveBoard } from './list.js';
 import { cardLinks } from './links.js';
-import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry } from './fields.js';
+import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry, resolveUserId } from './fields.js';
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -44,7 +44,8 @@ Usage:
   favro comment <cardId|url> --body <text> [--reply <commentId>] --yes [credential options]
   favro template [show | builtin | info | save [--force] | sync --board <b> --yes]
   favro create --board <name|id> --name <text> [create options] --yes
-  favro update <cardId|url> [--name <text>] [--template] [--field "name=value"] --yes
+  favro update <cardId|url> [--name <text>] [--template] [--field "name=value"]
+               [--assign <user>] [--unassign <user>] --yes
   favro version
   favro help [--llm]
 
@@ -68,7 +69,11 @@ text on a templated board, create the card, then run
 the template's tasks and custom fields stay on the card.
 
 Update options: --name, --template, --template-file, --description,
-  --description-file, --field, --yes. The card is a sequential id or a URL.
+  --description-file, --field, --assign, --unassign, --yes. The card is a
+  sequential id or a URL.
+  --assign "<user>" adds an assignee; --unassign "<user>" removes one. The user
+  is a name or an e-mail (case-insensitive). Repeat either for several. An
+  assignee is the person on the card, not the "Reported by" field (that is --field).
   --field "<name>=<value>" sets a custom field. Repeat --field for several.
   The field is matched by name (case-insensitive) among the board's fields, and
   the value by name too: a select takes the value name, a rating a number 0-5, a
@@ -202,7 +207,8 @@ DEFAULTS WHEN AN OPTION IS OMITTED (read this before guessing)
     --template/--description/--description-file/--field and it errors (nothing to
     do). --field "name=value" sets a custom field; repeat for several. A field
     name that matches several fields on the board (several with the same name) is
-    refused with the ids; pass the id. --yes is required.
+    refused with the ids; pass the id. --assign/--unassign <user> add or remove
+    an assignee (a name or e-mail); repeat for several. --yes is required.
   comment <CARD>: give exactly one of --body or --body-file.
   template: with no subcommand it prints the active template.
 
@@ -311,7 +317,12 @@ UPDATE COMMAND (writes to a shared board)
       true or false. An unknown value lists the allowed ones and writes nothing.
     - an EMPTY value clears the field: --field "Business Priority=" removes the
       value (for members and tags it removes what is on the card).
-  "changed" lists what changed, e.g. ["name","field:Business Priority"].
+  --assign "<user>" / --unassign "<user>" add or remove an assignee (the person
+    on the card). The user is a name or an e-mail, matched case-insensitively;
+    repeat either for several. This is the card's assignee, NOT the "Reported by"
+    custom field (set that with --field "Reported by=...").
+  "changed" lists what changed, e.g. ["name","field:Business Priority",
+    "assign:Cristiano Sadun"].
   Find fields and values with "favro field list --board <BOARD>".
 
 FIELD COMMAND (read only)
@@ -1101,9 +1112,19 @@ async function commandUpdate(args, options) {
   const name = options.name || options.title;
   const description = await resolveDescription(options);
   const fieldArgs = asArray(options.field);
+  const assignTokens = asArray(options.assign);
+  const unassignTokens = asArray(options.unassign);
 
-  if (!name && description === undefined && fieldArgs.length === 0) {
-    throw new Error('Nothing to update. Give --name, --description, --description-file, --template, or --field.');
+  if (
+    !name &&
+    description === undefined &&
+    fieldArgs.length === 0 &&
+    assignTokens.length === 0 &&
+    unassignTokens.length === 0
+  ) {
+    throw new Error(
+      'Nothing to update. Give --name, --description, --description-file, --template, --field, --assign, or --unassign.'
+    );
   }
 
   if (!options.yes) {
@@ -1160,6 +1181,25 @@ async function commandUpdate(args, options) {
       changed.push('field:' + def.name + (rawValue.trim() === '' ? ' (cleared)' : ''));
     }
     body.customFields = entries;
+  }
+
+  // Assignees: resolve every user name or e-mail to a userId before the write.
+  if (assignTokens.length > 0 || unassignTokens.length > 0) {
+    const users = await api.users();
+    if (assignTokens.length > 0) {
+      body.addAssignmentIds = assignTokens.map((token) => {
+        const id = resolveUserId(users, token);
+        changed.push('assign:' + token);
+        return id;
+      });
+    }
+    if (unassignTokens.length > 0) {
+      body.removeAssignmentIds = unassignTokens.map((token) => {
+        const id = resolveUserId(users, token);
+        changed.push('unassign:' + token);
+        return id;
+      });
+    }
   }
 
   const updated = await api.updateCard(card.cardId, body);
