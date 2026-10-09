@@ -11,6 +11,10 @@ Assignees.
   case-insensitively; repeat either for several. Verified against the live API
   (`addAssignmentIds` / `removeAssignmentIds`). An assignee is the person on the
   card, not the "Reported by" custom field.
+- `favro update <CARD> --complete "<user>" --uncomplete "<user>" --yes` — mark an
+  assignee's work done or not done (the checkmark on the avatar). Verified against
+  the live API (`completeAssignments: [{userId, completed}]`). The user must
+  already be an assignee; pass `--assign` in the same call when the user is new.
 
 ## 1.3.0 - 2026-10-08
 

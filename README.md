@@ -234,6 +234,8 @@ favro update ABC-6001 --field "Business Priority=High" --yes
 favro update ABC-6001 --field "Rating=4" --field "Reported by=Jane Doe" --yes
 favro update ABC-6001 --assign "Cristiano Sadun" --yes
 favro update ABC-6001 --unassign "alex@example.com" --yes
+favro update ABC-6001 --assign "Cristiano Sadun" --complete "Cristiano Sadun" --yes
+favro update ABC-6001 --uncomplete "Cristiano Sadun" --yes
 ```
 
 `create` needs a board (a widget), not a collection. On a board with a default
@@ -254,6 +256,10 @@ nothing.
 is a name or an e-mail (case-insensitive); repeat either for several. An assignee
 is the person on the card, which is **not** the `Reported by` custom field (set that
 with `--field "Reported by=..."`).
+
+`--complete "<user>"` marks that assignee's work done (the checkmark on the
+avatar); `--uncomplete "<user>"` undoes it. The user must already be an assignee,
+so pass `--assign` in the same call when the user is new.
 
 `--field "<name>=<value>"` sets a custom field; repeat it for several. The field
 is matched by name (case-insensitive) among the board's fields, or by id. A name

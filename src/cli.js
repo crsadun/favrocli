@@ -69,11 +69,13 @@ text on a templated board, create the card, then run
 the template's tasks and custom fields stay on the card.
 
 Update options: --name, --template, --template-file, --description,
-  --description-file, --field, --assign, --unassign, --yes. The card is a
-  sequential id or a URL.
+  --description-file, --field, --assign, --unassign, --complete, --uncomplete,
+  --yes. The card is a sequential id or a URL.
   --assign "<user>" adds an assignee; --unassign "<user>" removes one. The user
   is a name or an e-mail (case-insensitive). Repeat either for several. An
   assignee is the person on the card, not the "Reported by" field (that is --field).
+  --complete "<user>" marks that assignee done; --uncomplete "<user>" undoes it.
+  The user must already be an assignee, so pass --assign in the same call if new.
   --field "<name>=<value>" sets a custom field. Repeat --field for several.
   The field is matched by name (case-insensitive) among the board's fields, and
   the value by name too: a select takes the value name, a rating a number 0-5, a
@@ -208,7 +210,8 @@ DEFAULTS WHEN AN OPTION IS OMITTED (read this before guessing)
     do). --field "name=value" sets a custom field; repeat for several. A field
     name that matches several fields on the board (several with the same name) is
     refused with the ids; pass the id. --assign/--unassign <user> add or remove
-    an assignee (a name or e-mail); repeat for several. --yes is required.
+    an assignee (a name or e-mail); repeat for several. --complete/--uncomplete
+    <user> mark an existing assignee done or not done. --yes is required.
   comment <CARD>: give exactly one of --body or --body-file.
   template: with no subcommand it prints the active template.
 
@@ -321,6 +324,9 @@ UPDATE COMMAND (writes to a shared board)
     on the card). The user is a name or an e-mail, matched case-insensitively;
     repeat either for several. This is the card's assignee, NOT the "Reported by"
     custom field (set that with --field "Reported by=...").
+  --complete "<user>" / --uncomplete "<user>" mark an assignee's work done or not
+    done (the checkmark on the avatar). The user must already be an assignee, so
+    pass --assign in the same call when the user is new.
   "changed" lists what changed, e.g. ["name","field:Business Priority",
     "assign:Cristiano Sadun"].
   Find fields and values with "favro field list --board <BOARD>".
@@ -1114,16 +1120,20 @@ async function commandUpdate(args, options) {
   const fieldArgs = asArray(options.field);
   const assignTokens = asArray(options.assign);
   const unassignTokens = asArray(options.unassign);
+  const completeTokens = asArray(options.complete);
+  const uncompleteTokens = asArray(options.uncomplete);
 
   if (
     !name &&
     description === undefined &&
     fieldArgs.length === 0 &&
     assignTokens.length === 0 &&
-    unassignTokens.length === 0
+    unassignTokens.length === 0 &&
+    completeTokens.length === 0 &&
+    uncompleteTokens.length === 0
   ) {
     throw new Error(
-      'Nothing to update. Give --name, --description, --description-file, --template, --field, --assign, or --unassign.'
+      'Nothing to update. Give --name, --description, --description-file, --template, --field, --assign, --unassign, --complete, or --uncomplete.'
     );
   }
 
@@ -1184,7 +1194,12 @@ async function commandUpdate(args, options) {
   }
 
   // Assignees: resolve every user name or e-mail to a userId before the write.
-  if (assignTokens.length > 0 || unassignTokens.length > 0) {
+  if (
+    assignTokens.length > 0 ||
+    unassignTokens.length > 0 ||
+    completeTokens.length > 0 ||
+    uncompleteTokens.length > 0
+  ) {
     const users = await api.users();
     if (assignTokens.length > 0) {
       body.addAssignmentIds = assignTokens.map((token) => {
@@ -1200,6 +1215,18 @@ async function commandUpdate(args, options) {
         return id;
       });
     }
+    // completeAssignments takes {userId, completed}. The user must be an
+    // assignee; pass --assign in the same call if needed.
+    const completions = [];
+    for (const token of completeTokens) {
+      completions.push({ userId: resolveUserId(users, token), completed: true });
+      changed.push('complete:' + token);
+    }
+    for (const token of uncompleteTokens) {
+      completions.push({ userId: resolveUserId(users, token), completed: false });
+      changed.push('uncomplete:' + token);
+    }
+    if (completions.length) body.completeAssignments = completions;
   }
 
   const updated = await api.updateCard(card.cardId, body);
