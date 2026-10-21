@@ -26,7 +26,7 @@ import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry, re
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -59,7 +59,8 @@ Create options:
   --description <text>    Use this text as the description.
   --description-file <p>  Read the description from a file.
   --tag <name>            Add a tag. Repeat --tag for several.
-  --yes                   Confirm the write. Required. The board is shared.
+  --yes                   Apply the write. Without it, the tool resolves
+                          everything, prints the plan, and exits 2 (no write).
 
 Note: if the board has a default card template, Favro applies it and IGNORES the
 description you send at create. On My Board it does: --template,
@@ -98,7 +99,8 @@ Comment options:
   --reply <commentId>  Quote this comment as a reply. Favro has no threads, so
                        the tool posts a new comment that quotes the parent.
                        Get the id with "favro comments <CARD>".
-  --yes                Confirm the write. Required. The board is shared.
+  --yes                Apply the write. Without it, the tool resolves everything,
+                       prints the plan, and exits 2 (no write).
   --json               Print the new comment id and card URL as JSON.
 
 "favro comments <CARD>" lists the comments on a card with their ids, the author,
@@ -144,8 +146,11 @@ Card options:
 When an option is omitted:
   - Credentials: the tool uses the stored login. Run "favro whoami" to see it.
   - --json: the command prints human text. Pass --json for machine output.
-  - --yes: every write (comment, create, update, template sync) needs it, or the
-    tool writes nothing and exits 2.
+  - --yes: a write command (comment, create, update, template sync) resolves
+    everything first (card, board, column, fields, assignees). Without --yes it
+    prints the planned change and exits 2 without writing. A resolution error
+    (wrong card, unknown column, bad value) exits 1, the same as with --yes. Pass
+    --yes to apply. Exit 2 means "resolved, not applied"; exit 1 means an error.
   - card --out: cards go to ~/.favrocli/cards.
   - list filters (--column/--tag/--assignee): no filter, so all cards. --board
     is required. --limit: all cards.
@@ -193,8 +198,13 @@ DEFAULTS WHEN AN OPTION IS OMITTED (read this before guessing)
     ("favro whoami" shows it). Omit --base-url/--web-url to use favro.com.
   --json: omit it and the command prints human text to stdout. Pass it for a
     JSON object or array instead.
-  --yes: EVERY write needs it (comment, create, update, template sync). Omit it
-    and the tool writes NOTHING and exits 2.
+  --yes: a write command (comment, create, update, template sync) first resolves
+    EVERYTHING (card, board, column, fields, assignees). Without --yes it prints
+    the planned change ("Would ...") and exits 2 WITHOUT writing. A resolution
+    error (wrong card, unknown column, ambiguous name, bad value) exits 1, the
+    SAME as with --yes, so the first real error shows without writing. Pass --yes
+    to apply. Exit 2 = resolved but not applied; exit 1 = resolution error.
+    With --json the plan is a JSON object with "applied": false.
   card <CARD>: omit --out and the cards go to ~/.favrocli/cards.
   list: --board is REQUIRED. Omit --column/--tag/--assignee and no filter runs
     (all cards). Omit --limit and every card is returned.
@@ -282,9 +292,10 @@ TEMPLATE COMMAND
   favro template sync --board <BOARD> --yes
                                  Refresh the saved skeleton from a board. WRITES:
                                  it creates one temporary card, reads the applied
-                                 template, then deletes the card. --yes required.
-                                 If the board has no default template, it keeps
-                                 the existing skeleton and exits 1.
+                                 template, then deletes the card. It resolves the
+                                 board first; without --yes it prints the plan and
+                                 exits 2 without writing. If the board has no
+                                 default template, it keeps the skeleton (exit 1).
 
   A board with a default card template applies it over the API too, so a card
   created there is not empty. A board without one starts empty; use --template
@@ -296,8 +307,10 @@ CREATE COMMAND (writes to a shared board)
                [--template | --description <text> | --description-file <path>]
                [--template-file <path>] [--tag <name> ...] --yes [--json]
 
-  --board must be a board (widget), not a collection. --yes is required; without
-  it the tool refuses and creates nothing (exit 2).
+  --board must be a board (widget), not a collection. It resolves the board, the
+  column and the description first. Without --yes it prints the plan ("Would
+  create ...") and exits 2 without creating; a resolution error exits 1. Pass
+  --yes to create.
   TEMPLATE COLLISION (measured 2026-09-19): if the board has a default card
   template, Favro applies it and IGNORES the description you pass at create.
   My Board does this: --template, --description and --description-file
@@ -318,10 +331,11 @@ UPDATE COMMAND (writes to a shared board)
                [--column <name|id> [--board <name|id|url>]] --yes [--json]
 
   Changes the card name, its description, its custom fields, its assignees,
-  and/or its column. --yes is required. It resolves the card and every --field,
-  --assign, --unassign, --complete, --uncomplete and --column before the write,
-  so a wrong id, an unknown field, an ambiguous name, or a bad value changes
-  nothing.
+  and/or its column. It resolves the card and every --field, --assign,
+  --unassign, --complete, --uncomplete and --column before the write, so a wrong
+  id, an unknown field, an ambiguous name, or a bad value changes nothing.
+  Without --yes it prints the plan ("Would move ..." / "Would update ...") and
+  exits 2 without writing; a resolution error exits 1. Pass --yes to apply.
   --field "<name>=<value>" sets a custom field. Repeat for several. Matching:
     - the field by name (case-insensitive) among the board's fields, or by id;
       a name that matches several fields is REFUSED with the ids (this board has
@@ -384,7 +398,9 @@ COMMENT COMMAND (writes to a shared board)
             every parent/reply field). So --reply does NOT make a thread; it
             posts a new top-level comment that quotes the parent's text. Get the
             id with "favro comments <CARD>". A wrong id fails before any write.
-  --yes     Required. Without it the tool refuses and posts nothing (exit 2).
+  --yes     Applies the post. It resolves the card (and the --reply parent)
+            first. Without --yes it prints the plan ("Would post ...") and exits
+            2 without posting; a resolution error exits 1.
   It adds one comment and changes nothing else. It prints the new commentId and
   the card URL, or a JSON object with commentId, repliedTo, cardCommonId,
   created, cardUrl.
@@ -1012,15 +1028,6 @@ async function commandTemplate(args, options) {
 async function commandTemplateSync(options) {
   if (!options.board) throw new Error('Give --board <name, id or URL> to sync the template from.');
 
-  if (!options.yes) {
-    process.stderr.write(
-      'Refusing to sync. This creates one temporary card on the board and then\n' +
-        'deletes it, to read the template the board applies. Re-run with --yes.\n'
-    );
-    process.exitCode = 2;
-    return;
-  }
-
   const { api, credentials } = await makeApi(options);
   if (!credentials.organizationId) {
     throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
@@ -1029,6 +1036,20 @@ async function commandTemplateSync(options) {
   const board = await resolveBoard(api, options.board);
   if (board.kind !== 'widget') {
     throw new Error(`--board must be a board, not a collection. "${board.name}" is a collection.`);
+  }
+
+  // The board is resolved. Without --yes, print the plan and stop (exit 2).
+  if (!options.yes) {
+    if (options.json) {
+      process.stdout.write(JSON.stringify({ applied: false, board: board.name }, null, 2) + '\n');
+    } else {
+      process.stdout.write(
+        `Would sync the template from ${board.name} by creating and deleting one probe card.\n` +
+          'Re-run with --yes to apply.\n'
+      );
+    }
+    process.exitCode = 2;
+    return;
   }
 
   const probeName = 'favrocli template sync - delete me';
@@ -1079,16 +1100,6 @@ async function commandCreate(options) {
   const description = await resolveDescription(options);
   const tags = asArray(options.tag);
 
-  // A create writes to a shared board. Require an explicit --yes.
-  if (!options.yes) {
-    process.stderr.write(
-      'Refusing to create. This writes a new card to a shared board.\n' +
-        'Re-run with --yes to confirm.\n'
-    );
-    process.exitCode = 2;
-    return;
-  }
-
   const { api, credentials } = await makeApi(options);
   if (!credentials.organizationId) {
     throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
@@ -1104,9 +1115,34 @@ async function commandCreate(options) {
   const widgetCommonId = board.id;
 
   const body = { name, widgetCommonId, descriptionFormat: 'markdown' };
-  if (options.column) body.columnId = await resolveColumnId(api, widgetCommonId, options.column);
+  let columnName = null;
+  if (options.column) {
+    body.columnId = await resolveColumnId(api, widgetCommonId, options.column);
+    const columns = await api.columns(widgetCommonId).catch(() => []);
+    columnName = columns.find((c) => c.columnId === body.columnId)?.name || options.column;
+  }
   if (description !== undefined) body.detailedDescription = description;
   if (tags.length) body.tags = tags;
+
+  // Everything is resolved. Without --yes, print the plan and stop (exit 2).
+  if (!options.yes) {
+    if (options.json) {
+      process.stdout.write(
+        JSON.stringify(
+          { applied: false, board: board.name, name, column: columnName, tags: tags.length ? tags : undefined },
+          null,
+          2
+        ) + '\n'
+      );
+    } else {
+      const where = columnName ? ` in column "${columnName}"` : '';
+      const withTags = tags.length ? ` with tags ${tags.join(', ')}` : '';
+      process.stdout.write(`Would create a card "${name}" on ${board.name}${where}${withTags}.\n`);
+      process.stdout.write('Re-run with --yes to apply.\n');
+    }
+    process.exitCode = 2;
+    return;
+  }
 
   const created = await api.createCard(body);
 
@@ -1115,6 +1151,7 @@ async function commandCreate(options) {
   const url = cardUrlFrom(credentials.webUrl, created.organizationId, collectionId, created.sequentialId);
 
   const result = {
+    applied: true,
     sequentialId: created.sequentialId,
     cardId: created.cardId,
     cardCommonId: created.cardCommonId,
@@ -1156,15 +1193,6 @@ async function commandUpdate(args, options) {
     throw new Error(
       'Nothing to update. Give --name, --description, --description-file, --template, --field, --assign, --unassign, --complete, --uncomplete, or --column.'
     );
-  }
-
-  if (!options.yes) {
-    process.stderr.write(
-      'Refusing to update. This changes a card on a shared board.\n' +
-        `The card is ${cardId}. Re-run with --yes to confirm.\n`
-    );
-    process.exitCode = 2;
-    return;
   }
 
   const { api, credentials } = await makeApi(options);
@@ -1284,6 +1312,8 @@ async function commandUpdate(args, options) {
         );
       }
       widgetId = widgetIds[0];
+      const widget = await api.widget(widgetId).catch(() => null);
+      boardName = widget?.name || widgetId;
     }
 
     const entity = widgetEntities.find((e) => e.widgetCommonId === widgetId);
@@ -1317,15 +1347,35 @@ async function commandUpdate(args, options) {
     changed.push(`column:${fromName} -> ${targetColumn.name}`);
   }
 
-  const updated = await api.updateCard(targetCardId, body);
-
   const result = {
     sequentialId: card.sequentialId,
     cardId: targetCardId,
     cardCommonId: card.cardCommonId,
     changed,
     move,
+    applied: Boolean(options.yes),
   };
+
+  // Everything is resolved. Without --yes, print the plan and stop (exit 2).
+  if (!options.yes) {
+    if (options.json) {
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    } else {
+      const others = changed.filter((c) => !c.startsWith('column:'));
+      if (move) {
+        process.stdout.write(
+          `Would move ${card.sequentialId} on ${move.board} from "${move.from}" to "${move.to}".\n`
+        );
+      }
+      if (others.length) process.stdout.write(`Would update ${card.sequentialId}: ${others.join(', ')}.\n`);
+      process.stdout.write('Re-run with --yes to apply.\n');
+    }
+    process.exitCode = 2;
+    return;
+  }
+
+  await api.updateCard(targetCardId, body);
+
   if (options.json) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     return;
@@ -1398,16 +1448,6 @@ async function commandComment(args, options) {
   body = body.replace(/\s+$/, '');
   if (!body.trim()) throw new Error('The comment body is empty.');
 
-  // A comment writes to a shared board. Require an explicit --yes.
-  if (!options.yes) {
-    process.stderr.write(
-      'Refusing to post. This writes a comment to a shared board.\n' +
-        `The card is ${cardId}. Re-run with --yes to confirm.\n`
-    );
-    process.exitCode = 2;
-    return;
-  }
-
   const { api, credentials } = await makeApi(options);
   if (!credentials.organizationId) {
     throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
@@ -1457,12 +1497,28 @@ async function commandComment(args, options) {
     ? `${webUrl}/organization/${card.organizationId}/${collectionId}?card=${encodeURIComponent(cardId)}`
     : null;
 
+  // Everything is resolved. Without --yes, print the plan and stop (exit 2).
+  if (!options.yes) {
+    if (options.json) {
+      process.stdout.write(
+        JSON.stringify({ applied: false, cardId, cardCommonId: card.cardCommonId, repliedTo, cardUrl }, null, 2) + '\n'
+      );
+    } else {
+      const what = repliedTo ? `a quoted reply to ${repliedTo}` : 'a comment';
+      process.stdout.write(`Would post ${what} to ${cardId} (${card.name}).\n`);
+      process.stdout.write('Re-run with --yes to apply.\n');
+    }
+    process.exitCode = 2;
+    return;
+  }
+
   const result = await api.createComment(card.cardCommonId, body);
 
   if (options.json) {
     process.stdout.write(
       JSON.stringify(
         {
+          applied: true,
           cardId,
           cardCommonId: card.cardCommonId,
           commentId: result.commentId,

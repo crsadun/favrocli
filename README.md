@@ -1,4 +1,4 @@
-# favroclient v1.5.0
+# favroclient v1.6.0
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -219,10 +219,33 @@ writes to a shared board and needs `--yes`. If the board has no default template
 it keeps the existing skeleton and exits 1. `favro template info` shows when the
 built-in default was captured.
 
+## The write commands plan first
+
+`create`, `update`, `comment` and `template sync` write to a shared board. They
+all resolve everything first — the card, the board, the column, the fields and
+the assignees. Then `--yes` decides what happens:
+
+- **Without `--yes`**: the tool prints the planned change ("Would ...") and exits
+  **2**, and writes nothing. So you see whether the resolution succeeds before
+  you apply it. A typo such as `--column "Doen"` fails here with the real
+  error, not only on the `--yes` run.
+- **A resolution error** (a wrong card, an unknown column, an ambiguous name, a
+  bad value) exits **1**, the same with or without `--yes`.
+- **With `--yes`**: the tool applies the change.
+
+So exit 2 means "resolved, not applied", and exit 1 means a resolution error. A
+script can tell them apart. With `--json`, the plan is a JSON object with
+`"applied": false`.
+
+```powershell
+favro update ABC-4001 --column "Done"          # plan only, exits 2
+favro update ABC-4001 --column "Done" --yes    # applies
+```
+
 ## Create and update cards
 
-Both write to a shared board, so both require `--yes`. Without it they refuse and
-change nothing (exit 2).
+Both write to a shared board, so both plan first (see above) and apply with
+`--yes`.
 
 ```powershell
 favro create --board "My Board" --name "New card" --template --yes
@@ -290,7 +313,8 @@ Plain output is one block per comment: `[<commentId>] <author> - <date>` then th
 text. Use the id for a reply.
 
 `favro comment` adds one comment to a card. It writes to a shared board, so it
-needs an explicit `--yes`. Without `--yes` it posts nothing and exits 2.
+plans first (see "The write commands plan first"): without `--yes` it resolves
+the card and prints the plan (exit 2), and applies only with `--yes`.
 
 ```powershell
 favro comment ABC-5001 --body "Waiting for review" --yes

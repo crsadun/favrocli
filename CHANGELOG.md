@@ -2,6 +2,20 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.6.0 - 2026-10-21
+
+Plan first on the write commands.
+
+- `create`, `update`, `comment` and `template sync` now resolve everything (the
+  card, the board, the column, the fields, the assignees, the reply parent)
+  before they look at `--yes`. Without `--yes` they print the planned change
+  ("Would ...") and exit **2**, and write nothing. A resolution error (a wrong
+  card, an unknown column, an ambiguous name, a bad value) exits **1**, the same
+  with or without `--yes`. With `--yes` they apply the change.
+- So exit 2 means "resolved, not applied", and exit 1 means a resolution error.
+  A typo now shows its real error on the plan run, not only on the apply run.
+  With `--json` the plan is a JSON object with `"applied": false`.
+
 ## 1.5.0 - 2026-10-21
 
 Move a card to another column.
