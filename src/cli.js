@@ -26,7 +26,7 @@ import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry, re
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -45,7 +45,8 @@ Usage:
   favro template [show | builtin | info | save [--force] | sync --board <b> --yes]
   favro create --board <name|id> --name <text> [create options] --yes
   favro update <cardId|url> [--name <text>] [--template] [--field "name=value"]
-               [--assign <user>] [--unassign <user>] --yes
+               [--assign <user>] [--unassign <user>]
+               [--column <name|id> [--board <name|id|url>]] --yes
   favro version
   favro help [--llm]
 
@@ -70,12 +71,17 @@ the template's tasks and custom fields stay on the card.
 
 Update options: --name, --template, --template-file, --description,
   --description-file, --field, --assign, --unassign, --complete, --uncomplete,
-  --yes. The card is a sequential id or a URL.
+  --column, --board, --yes. The card is a sequential id or a URL.
   --assign "<user>" adds an assignee; --unassign "<user>" removes one. The user
   is a name or an e-mail (case-insensitive). Repeat either for several. An
   assignee is the person on the card, not the "Reported by" field (that is --field).
   --complete "<user>" marks that assignee done; --uncomplete "<user>" undoes it.
   The user must already be an assignee, so pass --assign in the same call if new.
+  --column "<name or id>" moves the card to that column on its board. A card can
+  sit on several boards; without --board the tool uses the only board, and
+  refuses if the card is on more than one. --board <name|id|url> chooses the
+  board. An unknown or ambiguous column changes nothing. It prints the old and
+  the new column.
   --field "<name>=<value>" sets a custom field. Repeat --field for several.
   The field is matched by name (case-insensitive) among the board's fields, and
   the value by name too: a select takes the value name, a rating a number 0-5, a
@@ -211,7 +217,9 @@ DEFAULTS WHEN AN OPTION IS OMITTED (read this before guessing)
     name that matches several fields on the board (several with the same name) is
     refused with the ids; pass the id. --assign/--unassign <user> add or remove
     an assignee (a name or e-mail); repeat for several. --complete/--uncomplete
-    <user> mark an existing assignee done or not done. --yes is required.
+    <user> mark an existing assignee done or not done. --column <name|id> moves
+    the card to a column on its board; without --board it uses the card's only
+    board and refuses if the card is on more than one. --yes is required.
   comment <CARD>: give exactly one of --body or --body-file.
   template: with no subcommand it prints the active template.
 
@@ -304,11 +312,16 @@ CREATE COMMAND (writes to a shared board)
 UPDATE COMMAND (writes to a shared board)
   favro update <CARD> [--name <text>]
                [--template | --description <text> | --description-file <path>]
-               [--template-file <path>] [--field "name=value" ...] --yes [--json]
+               [--template-file <path>] [--field "name=value" ...]
+               [--assign <user> ...] [--unassign <user> ...]
+               [--complete <user> ...] [--uncomplete <user> ...]
+               [--column <name|id> [--board <name|id|url>]] --yes [--json]
 
-  Changes the card name, its description, and/or its custom fields. --yes is
-  required. It resolves the card and every --field before the write, so a wrong
-  id, an unknown field, an ambiguous field name, or a bad value changes nothing.
+  Changes the card name, its description, its custom fields, its assignees,
+  and/or its column. --yes is required. It resolves the card and every --field,
+  --assign, --unassign, --complete, --uncomplete and --column before the write,
+  so a wrong id, an unknown field, an ambiguous name, or a bad value changes
+  nothing.
   --field "<name>=<value>" sets a custom field. Repeat for several. Matching:
     - the field by name (case-insensitive) among the board's fields, or by id;
       a name that matches several fields is REFUSED with the ids (this board has
@@ -327,6 +340,12 @@ UPDATE COMMAND (writes to a shared board)
   --complete "<user>" / --uncomplete "<user>" mark an assignee's work done or not
     done (the checkmark on the avatar). The user must already be an assignee, so
     pass --assign in the same call when the user is new.
+  --column "<name or id>" moves the card to a column on its board. The move needs
+    the board, because a card has one instance per board. Without --board the
+    tool uses the card's only board, and REFUSES if the card is on more than one
+    (it lists the boards). --board <name|id|url> chooses the board. The column is
+    matched by name (case-insensitive) or id; several matches are refused with
+    the ids. The API move uses PUT /cards with columnId AND widgetCommonId.
   "changed" lists what changed, e.g. ["name","field:Business Priority",
     "assign:Cristiano Sadun"].
   Find fields and values with "favro field list --board <BOARD>".
@@ -1122,6 +1141,7 @@ async function commandUpdate(args, options) {
   const unassignTokens = asArray(options.unassign);
   const completeTokens = asArray(options.complete);
   const uncompleteTokens = asArray(options.uncomplete);
+  const moveColumn = options.column;
 
   if (
     !name &&
@@ -1130,10 +1150,11 @@ async function commandUpdate(args, options) {
     assignTokens.length === 0 &&
     unassignTokens.length === 0 &&
     completeTokens.length === 0 &&
-    uncompleteTokens.length === 0
+    uncompleteTokens.length === 0 &&
+    !moveColumn
   ) {
     throw new Error(
-      'Nothing to update. Give --name, --description, --description-file, --template, --field, --assign, --unassign, --complete, or --uncomplete.'
+      'Nothing to update. Give --name, --description, --description-file, --template, --field, --assign, --unassign, --complete, --uncomplete, or --column.'
     );
   }
 
@@ -1229,19 +1250,88 @@ async function commandUpdate(args, options) {
     if (completions.length) body.completeAssignments = completions;
   }
 
-  const updated = await api.updateCard(card.cardId, body);
+  // Move to a column. A card has one instance per board, so the move must go to
+  // the instance on the chosen board, and the PUT needs columnId AND
+  // widgetCommonId (columnId alone does not move the card). Resolve everything
+  // before the write.
+  let targetCardId = card.cardId;
+  let move = null;
+  if (moveColumn) {
+    const widgetEntities = cards.filter((e) => e.widgetCommonId);
+
+    let widgetId;
+    let boardName;
+    if (options.board) {
+      const resolved = await resolveBoard(api, options.board);
+      if (resolved.kind !== 'widget') {
+        throw new Error(`--board must be a board, not a collection. "${resolved.name}" is a collection.`);
+      }
+      widgetId = resolved.id;
+      boardName = resolved.name;
+    } else {
+      const widgetIds = [...new Set(widgetEntities.map((e) => e.widgetCommonId))];
+      if (widgetIds.length === 0) {
+        throw new Error(`Card ${cardId} is not on a board, so it cannot move to a column.`);
+      }
+      if (widgetIds.length > 1) {
+        const names = [];
+        for (const id of widgetIds) {
+          const widget = await api.widget(id).catch(() => null);
+          names.push(widget?.name || id);
+        }
+        throw new Error(
+          `Card ${cardId} is on several boards. Use --board to choose: ${names.join(', ')}.`
+        );
+      }
+      widgetId = widgetIds[0];
+    }
+
+    const entity = widgetEntities.find((e) => e.widgetCommonId === widgetId);
+    if (!entity) {
+      throw new Error(`Card ${cardId} is not on board "${boardName || widgetId}", so it cannot move there.`);
+    }
+
+    const columns = await api.columns(widgetId);
+    const byId = columns.filter((c) => c.columnId === moveColumn);
+    const byName = columns.filter((c) => String(c.name).toLowerCase() === String(moveColumn).toLowerCase());
+    let targetColumn;
+    if (byId.length === 1) {
+      targetColumn = byId[0];
+    } else if (byName.length === 1) {
+      targetColumn = byName[0];
+    } else if (byName.length > 1) {
+      throw new Error(
+        `Several columns match "${moveColumn}": ${byName.map((c) => `${c.name} (id=${c.columnId})`).join(', ')}. Use the id.`
+      );
+    } else {
+      throw new Error(
+        `No column "${moveColumn}" on the board. Columns: ${columns.map((c) => c.name).join(', ')}.`
+      );
+    }
+
+    const fromName = columns.find((c) => c.columnId === entity.columnId)?.name || entity.columnId || '(none)';
+    body.columnId = targetColumn.columnId;
+    body.widgetCommonId = widgetId;
+    targetCardId = entity.cardId;
+    move = { board: boardName || widgetId, from: fromName, to: targetColumn.name };
+    changed.push(`column:${fromName} -> ${targetColumn.name}`);
+  }
+
+  const updated = await api.updateCard(targetCardId, body);
 
   const result = {
     sequentialId: card.sequentialId,
-    cardId: card.cardId,
+    cardId: targetCardId,
     cardCommonId: card.cardCommonId,
     changed,
+    move,
   };
   if (options.json) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     return;
   }
   process.stdout.write(`Updated card ${card.sequentialId}. Changed: ${result.changed.join(', ')}.\n`);
+  if (move) process.stdout.write(`Moved from "${move.from}" to "${move.to}".\n`);
 }
 
 async function commandComments(args, options) {

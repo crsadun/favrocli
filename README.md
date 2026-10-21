@@ -1,4 +1,4 @@
-# favroclient v1.4.0
+# favroclient v1.5.0
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -236,6 +236,8 @@ favro update ABC-6001 --assign "Cristiano Sadun" --yes
 favro update ABC-6001 --unassign "alex@example.com" --yes
 favro update ABC-6001 --assign "Cristiano Sadun" --complete "Cristiano Sadun" --yes
 favro update ABC-6001 --uncomplete "Cristiano Sadun" --yes
+favro update ABC-4001 --column "Done" --yes
+favro update ABC-7001 --board "My Board" --column "In progress" --yes
 ```
 
 `create` needs a board (a widget), not a collection. On a board with a default
@@ -260,6 +262,13 @@ with `--field "Reported by=..."`).
 `--complete "<user>"` marks that assignee's work done (the checkmark on the
 avatar); `--uncomplete "<user>"` undoes it. The user must already be an assignee,
 so pass `--assign` in the same call when the user is new.
+
+`--column "<name or id>"` moves the card to that column on its board. A card has
+one instance per board, so the move needs the board. Without `--board` the tool
+uses the card's only board, and refuses with the list if the card is on more than
+one. `--board <name, id or URL>` chooses the board. The column is matched by name
+(case-insensitive) or id; several matches are refused with the ids. It prints the
+old and the new column.
 
 `--field "<name>=<value>"` sets a custom field; repeat it for several. The field
 is matched by name (case-insensitive) among the board's fields, or by id. A name

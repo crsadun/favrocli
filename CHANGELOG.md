@@ -2,6 +2,19 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.5.0 - 2026-10-21
+
+Move a card to another column.
+
+- `favro update <CARD> --column "<name or id>" [--board <name|id|url>] --yes` —
+  move a card to a column on its board. A card has one instance per board, so the
+  move needs the board: without `--board` the tool uses the card's only board and
+  refuses with the list if the card is on more than one. The column is matched by
+  name (case-insensitive) or id; several matches are refused with the ids. It
+  prints the old and the new column. Measured against the live API: the move is
+  PUT /cards with both `columnId` and `widgetCommonId` (`columnId` alone does not
+  move the card). `--column` combines with the other update options.
+
 ## 1.4.0 - 2026-10-09
 
 Assignees.
