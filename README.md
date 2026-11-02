@@ -1,4 +1,4 @@
-# favroclient v1.7.1
+# favroclient v1.7.2
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for

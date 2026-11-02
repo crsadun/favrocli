@@ -26,7 +26,7 @@ import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry, re
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.7.1';
+const VERSION = '1.7.2';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -401,7 +401,9 @@ DEPEND COMMAND (writes to a shared board)
   prints the plan and exits 2 without writing; a resolution error exits 1.
   Direction: --after (default) means CARD depends on OTHER (CARD is after OTHER);
   --before means CARD comes before OTHER. The read side is "favro links <CARD>",
-  which lists dependencies as "this card is before/after".
+  which lists dependencies as "this card is before/after". In the API, isBefore
+  describes the OTHER card: isBefore=true means the other card comes before this
+  card (so this card is after). --after stores isBefore=true; --before false.
   The API move is PUT /cards/{cardId} with addDependencies ({cardId, isBefore})
   or removeDependencies ([cardId]), using each card's BOARD placement cardId (a
   card can have several instances; a non-board one is ignored). After the write
@@ -1470,18 +1472,21 @@ async function commandDepend(args, options) {
   let planLine;
   let doneLine;
   if (adding) {
-    // Default: CARD depends on OTHER (CARD is after OTHER) => isBefore=false.
-    isBefore = Boolean(options.before);
+    // isBefore describes the OTHER card: true = OTHER comes before CARD.
+    // Default --after: CARD depends on OTHER, so OTHER comes first => isBefore=true.
+    // --before: CARD comes first, so OTHER comes after => isBefore=false.
+    const cardBefore = Boolean(options.before);
+    isBefore = !cardBefore;
     if (existing && Boolean(existing.isBefore) === isBefore) {
-      const rel = isBefore ? 'before' : 'after';
+      const rel = cardBefore ? 'before' : 'after';
       process.stdout.write(`${cardId} is already ${rel} ${otherId}. Nothing to do.\n`);
       return;
     }
     body = { addDependencies: [{ cardId: otherCardId, isBefore }] };
-    planLine = isBefore
+    planLine = cardBefore
       ? `Would make ${cardId} come before ${otherId} (${otherName}).`
       : `Would make ${cardId} depend on ${otherId} (${otherName}); ${cardId} is after ${otherId}.`;
-    doneLine = isBefore
+    doneLine = cardBefore
       ? `${cardId} now comes before ${otherId}.`
       : `${cardId} now depends on ${otherId} (${cardId} is after ${otherId}).`;
   } else {

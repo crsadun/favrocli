@@ -2,6 +2,19 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.7.2 - 2026-11-02
+
+Fix the dependency direction in `favro depend` and `favro links`.
+
+- `isBefore` on a dependency describes the OTHER card (the one in the entry):
+  isBefore=true means the other card comes before this card. The tool had this
+  backwards, so `--after`/`--before` were swapped against the Favro board, in both
+  the write and the read.
+- `favro depend --after` (default) now stores isBefore=true (CARD after OTHER),
+  and `--before` stores isBefore=false. `favro links` now reads isBefore=true as
+  "this card is after". The user-facing meaning of --after/--before and the
+  README are unchanged; only the wrong internal mapping is fixed.
+
 ## 1.7.1 - 2026-11-02
 
 Fix `favro depend`: it reported success but wrote nothing on some cards.

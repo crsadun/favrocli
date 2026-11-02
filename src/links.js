@@ -150,7 +150,9 @@ export async function cardLinks({ api, cardId, board = null, verbose = false }) 
   for (const dependency of dependencyList) {
     const card = await getById(dependency.cardId);
     dependencies.push({
-      direction: dependency.isBefore ? 'this card is before' : 'this card is after',
+      // isBefore describes the OTHER card: true means the other card comes
+      // before this card, so this card is after it.
+      direction: dependency.isBefore ? 'this card is after' : 'this card is before',
       ...(card ? summariseCard(card) : { cardId: dependency.cardId, unreadable: true }),
     });
   }
