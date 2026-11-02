@@ -1,4 +1,4 @@
-# favroclient v1.7.3
+# favroclient v1.8.0
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -187,6 +187,27 @@ To change the direction of a dependency that already exists, run `--on` with the
 other direction. Favro ignores an add for a pair that already has a dependency,
 so the command removes the dependency first, then adds the new direction. It then
 re-reads the card and fails (exit 1) if the direction did not change.
+
+## Delete a card
+
+`favro delete` deletes a card. It writes to a shared board, so it plans first:
+without `--yes` it prints the plan (exit 2), and applies only with `--yes`.
+
+```powershell
+favro delete ABC-3001 --yes                         # delete the card (one board)
+favro delete ABC-3001 --board "My Board" --yes   # delete one placement
+favro delete ABC-3001 --all-boards --yes            # delete every placement
+```
+
+By default the command deletes one board placement, so a card on one board is
+then gone. If the card is on several boards it refuses and lists them: use
+`--board` to pick one placement, or `--all-boards` to delete every placement.
+
+A deleted card goes to the Favro **Recycle Bin** and is restorable for 60 days
+from the web UI (avatar menu, "Recycle bin"). There is no restore in the CLI,
+because the API has no restore endpoint. The command uses `DELETE /cards/{cardId}`
+with no query; the `everywhere=true` form returns 403 for a personal token. After
+the delete it re-reads the card and fails (exit 1) if it is still there.
 
 ## List a board's custom fields
 

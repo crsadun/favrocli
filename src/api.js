@@ -200,6 +200,17 @@ export class FavroApi {
     return this.request('/cards/' + encodeURIComponent(cardId), { method: 'PUT', body });
   }
 
+  /**
+   * Delete a card by its cardId. With no query this removes the addressed
+   * placement; a card that is on one board only is then gone entirely. The
+   * deleted card goes to the Favro Recycle Bin (restorable for 60 days in the
+   * web UI). The `everywhere=true` form is not used: it returns 403 for a
+   * personal token here.
+   */
+  deleteCard(cardId) {
+    return this.request('/cards/' + encodeURIComponent(cardId), { method: 'DELETE' });
+  }
+
   columns(widgetCommonId) {
     return this.listAll('/columns', { widgetCommonId });
   }

@@ -26,7 +26,7 @@ import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry, re
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.7.3';
+const VERSION = '1.8.0';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -41,6 +41,7 @@ Usage:
   favro links <cardId|url> [--board <name|id|url>] [--json] [credential options]
   favro card <cardId|url> [<cardId|url> ...] [options] [credential options]
   favro depend <cardId|url> (--on <OTHER> [--before|--after] | --remove <OTHER>) --yes
+  favro delete <cardId|url> [--board <name|id|url> | --all-boards] --yes [--json]
   favro comments <cardId|url> [--json] [credential options]
   favro comment <cardId|url> --body <text> [--reply <commentId>] --yes [credential options]
   favro template [show | builtin | info | save [--force] | sync --board <b> --yes]
@@ -233,6 +234,11 @@ DEFAULTS WHEN AN OPTION IS OMITTED (read this before guessing)
     OTHER. --on with a dependency that already exists in the other direction
     changes the direction (remove then add; a plain add is ignored). Without --yes
     it prints the plan (exit 2); --yes applies.
+  delete <CARD>: deletes a card. Default deletes one board placement (a card on one
+    board is then gone); on several boards it refuses, so pass --board to pick one
+    or --all-boards to delete every placement. The card goes to the Favro Recycle
+    Bin, restorable for 60 days in the web UI only. Without --yes it prints the plan
+    (exit 2); --yes applies.
   comments <CARD>: read only; omit --json for text. comment <CARD>: omit --reply
     for a normal top-level comment. --reply <commentId> quotes a comment, because
     Favro has no threads. --yes is required to post.
@@ -417,6 +423,22 @@ DEPEND COMMAND (writes to a shared board)
   and silently ignore it. It changes nothing else.
   JSON output: {applied, card, other, action, isBefore}.
 
+DELETE COMMAND (writes to a shared board)
+  favro delete <CARD> [--board <name|id|url> | --all-boards] --yes [--json]
+
+  Delete a card. CARD is a sequential id, a number or a card URL. It resolves the
+  card first; without --yes it prints the plan and exits 2 without deleting, and a
+  resolution error exits 1. By default it deletes ONE board placement: if the card
+  is on one board it is then gone; if it is on several boards it refuses and lists
+  them, so use --board to pick one, or --all-boards to delete every placement.
+  The deleted card goes to the Favro Recycle Bin and is restorable for 60 days in
+  the web UI (avatar menu > Recycle bin); the API has no restore endpoint. The API
+  move is DELETE /cards/{cardId} with no query (the everywhere=true form returns
+  403 for a personal token here). After the write it re-reads the card and FAILS
+  (exit 1) if it is still there, because the API can accept a request and silently
+  ignore it. It changes nothing else.
+  JSON output: {applied, card, cardCommonId, scope, boards}.
+
 COMMENTS COMMAND (read only)
   favro comments <CARD> [--json]
 
@@ -501,7 +523,7 @@ LIMITS
 `;
 
 // Options that are flags, not values.
-const FLAGS = new Set(['verbose', 'help', 'version', 'json', 'llm', 'yes', 'template', 'force', 'before', 'after']);
+const FLAGS = new Set(['verbose', 'help', 'version', 'json', 'llm', 'yes', 'template', 'force', 'before', 'after', 'allBoards']);
 
 /** Return an option as an array, so a repeated option such as --tag collects. */
 const asArray = (value) => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
@@ -1570,6 +1592,139 @@ async function commandDepend(args, options) {
   process.stdout.write(`Run "favro links ${cardId}" to see the dependencies.\n`);
 }
 
+async function commandDelete(args, options) {
+  const cardArg = args[0];
+  if (!cardArg) throw new Error('Give a card: favro delete <CARD> --yes');
+  const cardId = extractCardId(cardArg);
+  const allBoards = Boolean(options.allBoards);
+  if (options.board && allBoards) {
+    throw new Error('Use either --board (one placement) or --all-boards, not both.');
+  }
+
+  const { api, credentials } = await makeApi(options);
+  if (!credentials.organizationId) {
+    throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
+  }
+
+  const cards = await api.cardsBySequentialId(cardId);
+  if (cards.length === 0) throw new Error(`Card not found: ${cardId}. The tool did not delete anything.`);
+  const cardCommonId = cards[0].cardCommonId;
+  const name = cards[0].name;
+  const boardEntities = cards.filter((e) => e.widgetCommonId);
+
+  const widgetName = async (id) => (await api.widget(id).catch(() => null))?.name || id;
+
+  // Decide which placements to delete. A delete with no query removes one
+  // placement; a card on one board only is then gone. --all-boards removes every
+  // placement, so the whole card goes to the Recycle Bin.
+  let targetCardIds;
+  let boardNames;
+  let scope;
+  if (allBoards) {
+    targetCardIds = cards.map((e) => e.cardId);
+    boardNames = [];
+    for (const e of boardEntities) boardNames.push(await widgetName(e.widgetCommonId));
+    scope = 'all-boards';
+  } else if (options.board) {
+    const resolved = await resolveBoard(api, options.board);
+    if (resolved.kind !== 'widget') {
+      throw new Error(`--board must be a board, not a collection. "${resolved.name}" is a collection.`);
+    }
+    const entity = boardEntities.find((e) => e.widgetCommonId === resolved.id);
+    if (!entity) throw new Error(`Card ${cardId} is not on board "${resolved.name}", so there is nothing to delete there.`);
+    targetCardIds = [entity.cardId];
+    boardNames = [resolved.name];
+    scope = 'one-board';
+  } else {
+    const widgetIds = [...new Set(boardEntities.map((e) => e.widgetCommonId))];
+    if (widgetIds.length > 1) {
+      const names = [];
+      for (const id of widgetIds) names.push(await widgetName(id));
+      throw new Error(
+        `Card ${cardId} is on several boards. Use --board to delete one placement, or --all-boards to delete it everywhere. Boards: ${names.join(', ')}.`
+      );
+    }
+    if (widgetIds.length === 0) {
+      // Not on a board: delete its single instance.
+      targetCardIds = [cards[0].cardId];
+      boardNames = [];
+    } else {
+      const entity = boardEntities.find((e) => e.widgetCommonId === widgetIds[0]);
+      targetCardIds = [entity.cardId];
+      boardNames = [await widgetName(widgetIds[0])];
+    }
+    scope = 'one-board';
+  }
+
+  const where =
+    scope === 'all-boards'
+      ? boardNames.length
+        ? `from all boards (${boardNames.join(', ')})`
+        : 'everywhere'
+      : boardNames.length
+        ? `from board "${boardNames[0]}"`
+        : '';
+  const tail = 'It goes to the Favro Recycle Bin, restorable for 60 days in the web UI.';
+  const planLine = `Would delete card ${cardId} (${name})${where ? ' ' + where : ''}. ${tail}`;
+  const doneLine = `Deleted card ${cardId} (${name})${where ? ' ' + where : ''}. ${tail}`;
+
+  const result = {
+    applied: Boolean(options.yes),
+    card: cardId,
+    cardCommonId,
+    scope,
+    boards: boardNames,
+  };
+
+  // Everything is resolved. Without --yes, print the plan and stop (exit 2).
+  if (!options.yes) {
+    if (options.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    else process.stdout.write(planLine + '\nRe-run with --yes to apply.\n');
+    process.exitCode = 2;
+    return;
+  }
+
+  for (const id of targetCardIds) {
+    // When several placements go, deleting the card can take the rest with it, so
+    // a later delete may 404. Ignore that; the read below is the real check.
+    try {
+      await api.deleteCard(id);
+    } catch (error) {
+      if (scope !== 'all-boards') throw error;
+    }
+  }
+
+  // Verify the delete took effect. The API can accept a request and ignore it.
+  // A read of a card that is fully deleted no longer resolves (the sequential-id
+  // query returns 403), so a throw here means the card is gone.
+  let after;
+  try {
+    after = await api.cardsBySequentialId(cardId);
+  } catch {
+    after = null;
+  }
+  if (after === null || after.length === 0) {
+    // Gone entirely. Correct for a full delete, and also fine for a one-placement
+    // delete of a card that was only on that board.
+  } else if (scope === 'all-boards') {
+    throw new Error(`The card was not fully deleted: ${cardId} still exists after the request. Some placements may remain.`);
+  } else {
+    const targetWidget = boardEntities.find((e) => targetCardIds.includes(e.cardId))?.widgetCommonId || null;
+    if (targetWidget && after.some((e) => e.widgetCommonId === targetWidget)) {
+      throw new Error(`The card was not deleted: ${cardId} is still on board "${boardNames[0]}".`);
+    }
+    if (!targetWidget) {
+      throw new Error(`The card was not deleted: ${cardId} still exists after the request.`);
+    }
+  }
+
+  if (options.json) {
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    return;
+  }
+  process.stdout.write(doneLine + '\n');
+}
+
 async function commandComments(args, options) {
   const cardArg = args[0];
   if (!cardArg) throw new Error('Give a card: favro comments <CARD>');
@@ -1765,6 +1920,8 @@ async function main() {
       return commandUpdate(positional.slice(1), options);
     case 'depend':
       return commandDepend(positional.slice(1), options);
+    case 'delete':
+      return commandDelete(positional.slice(1), options);
     case 'comments':
       return commandComments(positional.slice(1), options);
     case 'comment':

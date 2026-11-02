@@ -2,6 +2,21 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.8.0 - 2026-11-02
+
+Delete a card.
+
+- `favro delete <CARD> [--board <name|id|url> | --all-boards] --yes [--json]` —
+  delete a card. By default it deletes one board placement, so a card on one board
+  is then gone; a card on several boards is refused with the list, and `--board`
+  picks one placement while `--all-boards` deletes every placement. It plans first
+  (prints the plan and exits 2 without `--yes`), and after the write it re-reads
+  the card and fails (exit 1) if it is still there.
+- The deleted card goes to the Favro Recycle Bin and is restorable for 60 days
+  from the web UI (avatar menu, "Recycle bin"). The API has no restore endpoint.
+  The move is `DELETE /cards/{cardId}` with no query; the `everywhere=true` form
+  is not used because it returns 403 for a personal token.
+
 ## 1.7.3 - 2026-11-02
 
 Let `favro depend` change the direction of an existing dependency.
