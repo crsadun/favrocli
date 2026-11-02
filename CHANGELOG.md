@@ -2,6 +2,20 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.7.1 - 2026-11-02
+
+Fix `favro depend`: it reported success but wrote nothing on some cards.
+
+- A dependency references a card's BOARD placement cardId. A card can have
+  several instances (a board placement plus non-board ones such as a todo list),
+  and `cards[0]` is often a non-board instance. The command used `cards[0].cardId`
+  for the other card, so Favro accepted the request (HTTP 200) and ignored it.
+  The command now uses each card's board placement cardId, and prefers a board
+  both cards share.
+- The command now re-reads the card after the write and fails (exit 1) if the
+  dependency is not there (for add) or is still there (for remove). So it no
+  longer reports a change that did not happen.
+
 ## 1.7.0 - 2026-11-02
 
 Card dependencies.

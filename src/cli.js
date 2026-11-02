@@ -26,7 +26,7 @@ import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry, re
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -403,7 +403,10 @@ DEPEND COMMAND (writes to a shared board)
   --before means CARD comes before OTHER. The read side is "favro links <CARD>",
   which lists dependencies as "this card is before/after".
   The API move is PUT /cards/{cardId} with addDependencies ({cardId, isBefore})
-  or removeDependencies ([cardId]). It changes nothing else on the cards.
+  or removeDependencies ([cardId]), using each card's BOARD placement cardId (a
+  card can have several instances; a non-board one is ignored). After the write
+  it re-reads the card and FAILS (exit 1) if the dependency is not there, because
+  the API can accept a request and silently ignore it. It changes nothing else.
   JSON output: {applied, card, other, action, isBefore}.
 
 COMMENTS COMMAND (read only)
@@ -1434,16 +1437,33 @@ async function commandDepend(args, options) {
 
   const aCards = await api.cardsBySequentialId(cardId);
   if (aCards.length === 0) throw new Error(`Card not found: ${cardId}. The tool did not change anything.`);
-  const a = aCards[0];
   const bCards = await api.cardsBySequentialId(otherId);
   if (bCards.length === 0) throw new Error(`Card not found: ${otherId}. The tool did not change anything.`);
-  const b = bCards[0];
-  if (a.cardCommonId === b.cardCommonId) throw new Error('A card cannot depend on itself.');
+  if (aCards[0].cardCommonId === bCards[0].cardCommonId) throw new Error('A card cannot depend on itself.');
 
-  // The current dependencies of CARD, to detect a duplicate or find the one to
-  // remove.
-  const aFull = await api.request('/cards/' + a.cardId, { query: { descriptionFormat: 'plaintext' } });
-  const existing = (aFull.dependencies || []).find((d) => d.cardCommonId === b.cardCommonId) || null;
+  // A dependency references a card's BOARD placement cardId (the entity with a
+  // widgetCommonId), not a todo-list placement. A card can have several entities;
+  // cards[0] is often a non-board one, and writing to it is silently ignored.
+  // So pick a board placement for each card, and prefer a board they share.
+  const aBoards = aCards.filter((e) => e.widgetCommonId);
+  const bBoards = bCards.filter((e) => e.widgetCommonId);
+  if (aBoards.length === 0) throw new Error(`Card ${cardId} is not on a board, so it cannot have a dependency.`);
+  if (bBoards.length === 0) throw new Error(`Card ${otherId} is not on a board, so it cannot have a dependency.`);
+  const bWidgets = new Set(bBoards.map((e) => e.widgetCommonId));
+  const aEnt = aBoards.find((e) => bWidgets.has(e.widgetCommonId)) || aBoards[0];
+  const bEnt = bBoards.find((e) => e.widgetCommonId === aEnt.widgetCommonId) || bBoards[0];
+  const subjectCardId = aEnt.cardId;
+  const otherCardId = bEnt.cardId;
+  const otherCommonId = bCards[0].cardCommonId;
+  const otherName = bCards[0].name;
+
+  // Read the subject board instance's current dependencies, to detect a
+  // duplicate or find the one to remove, and to verify the write afterwards.
+  const readDeps = async () => {
+    const full = await api.request('/cards/' + subjectCardId, { query: { descriptionFormat: 'plaintext' } });
+    return full.dependencies || [];
+  };
+  const existing = (await readDeps()).find((d) => d.cardCommonId === otherCommonId) || null;
 
   let body;
   let isBefore;
@@ -1457,10 +1477,10 @@ async function commandDepend(args, options) {
       process.stdout.write(`${cardId} is already ${rel} ${otherId}. Nothing to do.\n`);
       return;
     }
-    body = { addDependencies: [{ cardId: b.cardId, isBefore }] };
+    body = { addDependencies: [{ cardId: otherCardId, isBefore }] };
     planLine = isBefore
-      ? `Would make ${cardId} come before ${otherId} (${b.name}).`
-      : `Would make ${cardId} depend on ${otherId} (${b.name}); ${cardId} is after ${otherId}.`;
+      ? `Would make ${cardId} come before ${otherId} (${otherName}).`
+      : `Would make ${cardId} depend on ${otherId} (${otherName}); ${cardId} is after ${otherId}.`;
     doneLine = isBefore
       ? `${cardId} now comes before ${otherId}.`
       : `${cardId} now depends on ${otherId} (${cardId} is after ${otherId}).`;
@@ -1469,7 +1489,7 @@ async function commandDepend(args, options) {
       throw new Error(`${cardId} has no dependency on ${otherId}. Nothing to remove.`);
     }
     body = { removeDependencies: [existing.cardId] };
-    planLine = `Would remove the dependency between ${cardId} and ${otherId} (${b.name}).`;
+    planLine = `Would remove the dependency between ${cardId} and ${otherId} (${otherName}).`;
     doneLine = `Removed the dependency between ${cardId} and ${otherId}.`;
   }
 
@@ -1492,7 +1512,21 @@ async function commandDepend(args, options) {
     return;
   }
 
-  await api.updateCard(a.cardId, body);
+  await api.updateCard(subjectCardId, body);
+
+  // Verify the write took effect. The API can accept a dependency request and
+  // silently ignore it, so a write command must check the result.
+  const present = (await readDeps()).some((d) => d.cardCommonId === otherCommonId);
+  if (adding && !present) {
+    throw new Error(
+      `The dependency was not created: Favro accepted the request but ${cardId} still has no dependency on ${otherId}. Nothing changed.`
+    );
+  }
+  if (!adding && present) {
+    throw new Error(
+      `The dependency was not removed: ${cardId} still depends on ${otherId} after the request. Nothing changed.`
+    );
+  }
 
   if (options.json) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
