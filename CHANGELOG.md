@@ -2,6 +2,19 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.7.0 - 2026-11-02
+
+Card dependencies.
+
+- `favro depend <CARD> --on <OTHER> [--before|--after] --yes` adds a dependency,
+  and `favro depend <CARD> --remove <OTHER> --yes` removes it. Both cards are a
+  sequential id, a number or a card URL. `--after` (default) means CARD depends
+  on OTHER (CARD is after OTHER); `--before` reverses it. It resolves both cards
+  first, prints the plan and exits 2 without `--yes`, and exits 1 on a resolution
+  error. See the result with `favro links <CARD>`.
+- Verified against the live API: the write is PUT /cards/{cardId} with
+  `addDependencies` ({cardId, isBefore}) or `removeDependencies` ([cardId]).
+
 ## 1.6.0 - 2026-10-21
 
 Plan first on the write commands.

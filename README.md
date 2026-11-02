@@ -1,4 +1,4 @@
-# favroclient v1.6.0
+# favroclient v1.7.0
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -163,6 +163,25 @@ The Favro API refuses a lookup by `cardCommonId` (HTTP 403). So a parent or a
 dependency that is not in the scanned scope shows as `(no access)`. Pass the
 board where it lives to resolve it. A read that fails is skipped; run with
 `--verbose` to see which.
+
+## Card dependencies
+
+`favro depend` makes one card depend on another, or removes that. It writes to a
+shared board, so it plans first (see "The write commands plan first"): without
+`--yes` it resolves both cards and prints the plan (exit 2), and applies only
+with `--yes`.
+
+```powershell
+favro depend ABC-2001 --on ABC-2002 --yes            # 2001 depends on 2002
+favro depend ABC-2001 --on ABC-2002 --before --yes   # 2001 comes before 2002
+favro depend ABC-2001 --remove ABC-2002 --yes        # remove the dependency
+```
+
+Both cards are a sequential id, a number or a card URL. The direction is
+`--after` by default: CARD depends on OTHER, so CARD is after OTHER. `--before`
+reverses it: CARD comes before OTHER. See the result with `favro links <CARD>`,
+which lists the dependency as "this card is before" or "this card is after". The
+command changes nothing else on the cards.
 
 ## List a board's custom fields
 

@@ -26,7 +26,7 @@ import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry, re
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -40,6 +40,7 @@ Usage:
   favro field list --board <name|id|url> [--json] [credential options]
   favro links <cardId|url> [--board <name|id|url>] [--json] [credential options]
   favro card <cardId|url> [<cardId|url> ...] [options] [credential options]
+  favro depend <cardId|url> (--on <OTHER> [--before|--after] | --remove <OTHER>) --yes
   favro comments <cardId|url> [--json] [credential options]
   favro comment <cardId|url> --body <text> [--reply <commentId>] --yes [credential options]
   favro template [show | builtin | info | save [--force] | sync --board <b> --yes]
@@ -92,6 +93,15 @@ Update options: --name, --template, --template-file, --description,
   with the ids listed; use the id in place of the name. An unknown field or a
   value that is not allowed fails before anything is written.
   Run "favro field list --board <BOARD>" to see the fields and their values.
+
+Depend options:
+  --on <OTHER>         Add a dependency: CARD depends on OTHER. OTHER is a
+                       sequential id, a number or a card URL.
+  --before             CARD comes before OTHER (CARD blocks OTHER).
+  --after              CARD comes after OTHER (CARD depends on OTHER). Default.
+  --remove <OTHER>     Remove the dependency between CARD and OTHER.
+  --yes                Apply the write. Without it, the tool resolves both cards,
+                       prints the plan, and exits 2 (no write).
 
 Comment options:
   --body <text>        The comment text.
@@ -218,6 +228,9 @@ DEFAULTS WHEN AN OPTION IS OMITTED (read this before guessing)
     the board template is used. Set your own text with "favro update" afterwards.
     On a board with no default template, omit the description options and the
     card is empty. Omit --tag and no tag is added.
+  depend <CARD>: give --on <OTHER> to add or --remove <OTHER> to remove a
+    dependency. --after (default) = CARD depends on OTHER; --before = CARD before
+    OTHER. Without --yes it prints the plan (exit 2); --yes applies.
   comments <CARD>: read only; omit --json for text. comment <CARD>: omit --reply
     for a normal top-level comment. --reply <commentId> quotes a comment, because
     Favro has no threads. --yes is required to post.
@@ -379,6 +392,20 @@ FIELD COMMAND (read only)
   JSON output (--json): an array of {customFieldId, name, type, enabled,
   usedOnCards, items:[{customFieldItemId, name}]}.
 
+DEPEND COMMAND (writes to a shared board)
+  favro depend <CARD> --on <OTHER> [--before|--after] --yes [--json]
+  favro depend <CARD> --remove <OTHER> --yes [--json]
+
+  Make CARD depend on OTHER, or remove that. Both CARD and OTHER are a sequential
+  id, a number or a card URL. It resolves both cards first. Without --yes it
+  prints the plan and exits 2 without writing; a resolution error exits 1.
+  Direction: --after (default) means CARD depends on OTHER (CARD is after OTHER);
+  --before means CARD comes before OTHER. The read side is "favro links <CARD>",
+  which lists dependencies as "this card is before/after".
+  The API move is PUT /cards/{cardId} with addDependencies ({cardId, isBefore})
+  or removeDependencies ([cardId]). It changes nothing else on the cards.
+  JSON output: {applied, card, other, action, isBefore}.
+
 COMMENTS COMMAND (read only)
   favro comments <CARD> [--json]
 
@@ -463,7 +490,7 @@ LIMITS
 `;
 
 // Options that are flags, not values.
-const FLAGS = new Set(['verbose', 'help', 'version', 'json', 'llm', 'yes', 'template', 'force']);
+const FLAGS = new Set(['verbose', 'help', 'version', 'json', 'llm', 'yes', 'template', 'force', 'before', 'after']);
 
 /** Return an option as an array, so a repeated option such as --tag collects. */
 const asArray = (value) => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
@@ -1384,6 +1411,97 @@ async function commandUpdate(args, options) {
   if (move) process.stdout.write(`Moved from "${move.from}" to "${move.to}".\n`);
 }
 
+async function commandDepend(args, options) {
+  const cardArg = args[0];
+  if (!cardArg) throw new Error('Give a card: favro depend <CARD> --on <OTHER> --yes');
+  const cardId = extractCardId(cardArg);
+
+  const adding = options.on !== undefined;
+  const removing = options.remove !== undefined;
+  if (adding === removing) {
+    throw new Error('Give exactly one of --on <OTHER> (add) or --remove <OTHER> (remove).');
+  }
+  if (options.before && options.after) throw new Error('Use either --before or --after, not both.');
+  if (removing && (options.before || options.after)) {
+    throw new Error('--before and --after apply only to --on.');
+  }
+  const otherId = extractCardId(adding ? options.on : options.remove);
+
+  const { api, credentials } = await makeApi(options);
+  if (!credentials.organizationId) {
+    throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
+  }
+
+  const aCards = await api.cardsBySequentialId(cardId);
+  if (aCards.length === 0) throw new Error(`Card not found: ${cardId}. The tool did not change anything.`);
+  const a = aCards[0];
+  const bCards = await api.cardsBySequentialId(otherId);
+  if (bCards.length === 0) throw new Error(`Card not found: ${otherId}. The tool did not change anything.`);
+  const b = bCards[0];
+  if (a.cardCommonId === b.cardCommonId) throw new Error('A card cannot depend on itself.');
+
+  // The current dependencies of CARD, to detect a duplicate or find the one to
+  // remove.
+  const aFull = await api.request('/cards/' + a.cardId, { query: { descriptionFormat: 'plaintext' } });
+  const existing = (aFull.dependencies || []).find((d) => d.cardCommonId === b.cardCommonId) || null;
+
+  let body;
+  let isBefore;
+  let planLine;
+  let doneLine;
+  if (adding) {
+    // Default: CARD depends on OTHER (CARD is after OTHER) => isBefore=false.
+    isBefore = Boolean(options.before);
+    if (existing && Boolean(existing.isBefore) === isBefore) {
+      const rel = isBefore ? 'before' : 'after';
+      process.stdout.write(`${cardId} is already ${rel} ${otherId}. Nothing to do.\n`);
+      return;
+    }
+    body = { addDependencies: [{ cardId: b.cardId, isBefore }] };
+    planLine = isBefore
+      ? `Would make ${cardId} come before ${otherId} (${b.name}).`
+      : `Would make ${cardId} depend on ${otherId} (${b.name}); ${cardId} is after ${otherId}.`;
+    doneLine = isBefore
+      ? `${cardId} now comes before ${otherId}.`
+      : `${cardId} now depends on ${otherId} (${cardId} is after ${otherId}).`;
+  } else {
+    if (!existing) {
+      throw new Error(`${cardId} has no dependency on ${otherId}. Nothing to remove.`);
+    }
+    body = { removeDependencies: [existing.cardId] };
+    planLine = `Would remove the dependency between ${cardId} and ${otherId} (${b.name}).`;
+    doneLine = `Removed the dependency between ${cardId} and ${otherId}.`;
+  }
+
+  const result = {
+    applied: Boolean(options.yes),
+    card: cardId,
+    other: otherId,
+    action: adding ? 'add' : 'remove',
+    isBefore: adding ? isBefore : undefined,
+  };
+
+  // Everything is resolved. Without --yes, print the plan and stop (exit 2).
+  if (!options.yes) {
+    if (options.json) {
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    } else {
+      process.stdout.write(planLine + '\nRe-run with --yes to apply.\n');
+    }
+    process.exitCode = 2;
+    return;
+  }
+
+  await api.updateCard(a.cardId, body);
+
+  if (options.json) {
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    return;
+  }
+  process.stdout.write(doneLine + '\n');
+  process.stdout.write(`Run "favro links ${cardId}" to see the dependencies.\n`);
+}
+
 async function commandComments(args, options) {
   const cardArg = args[0];
   if (!cardArg) throw new Error('Give a card: favro comments <CARD>');
@@ -1577,6 +1695,8 @@ async function main() {
       return commandCreate(options);
     case 'update':
       return commandUpdate(positional.slice(1), options);
+    case 'depend':
+      return commandDepend(positional.slice(1), options);
     case 'comments':
       return commandComments(positional.slice(1), options);
     case 'comment':
