@@ -1,4 +1,4 @@
-# favroclient v1.7.2
+# favroclient v1.7.3
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -182,6 +182,11 @@ Both cards are a sequential id, a number or a card URL. The direction is
 reverses it: CARD comes before OTHER. See the result with `favro links <CARD>`,
 which lists the dependency as "this card is before" or "this card is after". The
 command changes nothing else on the cards.
+
+To change the direction of a dependency that already exists, run `--on` with the
+other direction. Favro ignores an add for a pair that already has a dependency,
+so the command removes the dependency first, then adds the new direction. It then
+re-reads the card and fails (exit 1) if the direction did not change.
 
 ## List a board's custom fields
 

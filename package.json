@@ -1,6 +1,6 @@
 {
   "name": "favroclient",
-  "version": "1.7.2",
+  "version": "1.7.3",
   "description": "Command line client that authenticates to Favro and exports cards to Markdown with local assets.",
   "type": "module",
   "bin": {

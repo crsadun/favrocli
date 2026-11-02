@@ -2,6 +2,18 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.7.3 - 2026-11-02
+
+Let `favro depend` change the direction of an existing dependency.
+
+- `favro depend <CARD> --on <OTHER>` with a dependency that already exists in the
+  other direction now changes the direction. Favro ignores `addDependencies` for a
+  pair that already has a dependency, so an add alone could not flip it: the
+  command reported success but the direction stayed. The command now removes the
+  dependency first and then adds the new direction.
+- The post-write check now verifies the direction (`isBefore`), not only that the
+  dependency is present, so it no longer reports a flip that did not happen.
+
 ## 1.7.2 - 2026-11-02
 
 Fix the dependency direction in `favro depend` and `favro links`.

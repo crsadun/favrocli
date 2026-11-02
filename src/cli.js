@@ -26,7 +26,7 @@ import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry, re
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.7.2';
+const VERSION = '1.7.3';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -230,7 +230,9 @@ DEFAULTS WHEN AN OPTION IS OMITTED (read this before guessing)
     card is empty. Omit --tag and no tag is added.
   depend <CARD>: give --on <OTHER> to add or --remove <OTHER> to remove a
     dependency. --after (default) = CARD depends on OTHER; --before = CARD before
-    OTHER. Without --yes it prints the plan (exit 2); --yes applies.
+    OTHER. --on with a dependency that already exists in the other direction
+    changes the direction (remove then add; a plain add is ignored). Without --yes
+    it prints the plan (exit 2); --yes applies.
   comments <CARD>: read only; omit --json for text. comment <CARD>: omit --reply
     for a normal top-level comment. --reply <commentId> quotes a comment, because
     Favro has no threads. --yes is required to post.
@@ -406,9 +408,13 @@ DEPEND COMMAND (writes to a shared board)
   card (so this card is after). --after stores isBefore=true; --before false.
   The API move is PUT /cards/{cardId} with addDependencies ({cardId, isBefore})
   or removeDependencies ([cardId]), using each card's BOARD placement cardId (a
-  card can have several instances; a non-board one is ignored). After the write
-  it re-reads the card and FAILS (exit 1) if the dependency is not there, because
-  the API can accept a request and silently ignore it. It changes nothing else.
+  card can have several instances; a non-board one is ignored). If --on is given
+  and a dependency to OTHER already exists in the other direction, it CHANGES the
+  direction: the API ignores addDependencies for a pair that already has a
+  dependency, so the tool removes it first, then adds the new direction. After the
+  write it re-reads the card and FAILS (exit 1) if the dependency is not there, or
+  for --on if its direction did not change, because the API can accept a request
+  and silently ignore it. It changes nothing else.
   JSON output: {applied, card, other, action, isBefore}.
 
 COMMENTS COMMAND (read only)
@@ -1467,8 +1473,8 @@ async function commandDepend(args, options) {
   };
   const existing = (await readDeps()).find((d) => d.cardCommonId === otherCommonId) || null;
 
-  let body;
   let isBefore;
+  let flipping = false;
   let planLine;
   let doneLine;
   if (adding) {
@@ -1477,23 +1483,30 @@ async function commandDepend(args, options) {
     // --before: CARD comes first, so OTHER comes after => isBefore=false.
     const cardBefore = Boolean(options.before);
     isBefore = !cardBefore;
+    const rel = cardBefore ? 'before' : 'after';
     if (existing && Boolean(existing.isBefore) === isBefore) {
-      const rel = cardBefore ? 'before' : 'after';
       process.stdout.write(`${cardId} is already ${rel} ${otherId}. Nothing to do.\n`);
       return;
     }
-    body = { addDependencies: [{ cardId: otherCardId, isBefore }] };
-    planLine = cardBefore
-      ? `Would make ${cardId} come before ${otherId} (${otherName}).`
-      : `Would make ${cardId} depend on ${otherId} (${otherName}); ${cardId} is after ${otherId}.`;
-    doneLine = cardBefore
-      ? `${cardId} now comes before ${otherId}.`
-      : `${cardId} now depends on ${otherId} (${cardId} is after ${otherId}).`;
+    // A dependency to the other card already exists but in the other direction.
+    // Favro ignores addDependencies for a pair that already has a dependency, so
+    // the direction would not change. Remove it first, then add the new direction.
+    flipping = Boolean(existing);
+    if (flipping) {
+      planLine = `Would change the direction: ${cardId} comes ${rel} ${otherId} (${otherName}).`;
+      doneLine = `${cardId} now comes ${rel} ${otherId}.`;
+    } else {
+      planLine = cardBefore
+        ? `Would make ${cardId} come before ${otherId} (${otherName}).`
+        : `Would make ${cardId} depend on ${otherId} (${otherName}); ${cardId} is after ${otherId}.`;
+      doneLine = cardBefore
+        ? `${cardId} now comes before ${otherId}.`
+        : `${cardId} now depends on ${otherId} (${cardId} is after ${otherId}).`;
+    }
   } else {
     if (!existing) {
       throw new Error(`${cardId} has no dependency on ${otherId}. Nothing to remove.`);
     }
-    body = { removeDependencies: [existing.cardId] };
     planLine = `Would remove the dependency between ${cardId} and ${otherId} (${otherName}).`;
     doneLine = `Removed the dependency between ${cardId} and ${otherId}.`;
   }
@@ -1517,17 +1530,33 @@ async function commandDepend(args, options) {
     return;
   }
 
-  await api.updateCard(subjectCardId, body);
+  if (adding) {
+    // For a flip, remove the existing dependency first: Favro ignores an add for
+    // a pair that already has a dependency, so an add alone cannot change it.
+    if (flipping) {
+      await api.updateCard(subjectCardId, { removeDependencies: [existing.cardId] });
+    }
+    await api.updateCard(subjectCardId, { addDependencies: [{ cardId: otherCardId, isBefore }] });
+  } else {
+    await api.updateCard(subjectCardId, { removeDependencies: [existing.cardId] });
+  }
 
   // Verify the write took effect. The API can accept a dependency request and
-  // silently ignore it, so a write command must check the result.
-  const present = (await readDeps()).some((d) => d.cardCommonId === otherCommonId);
-  if (adding && !present) {
-    throw new Error(
-      `The dependency was not created: Favro accepted the request but ${cardId} still has no dependency on ${otherId}. Nothing changed.`
-    );
-  }
-  if (!adding && present) {
+  // silently ignore it, so a write command must check the result, including the
+  // direction: an add for an existing pair is ignored and leaves the old direction.
+  const after = (await readDeps()).find((d) => d.cardCommonId === otherCommonId) || null;
+  if (adding) {
+    if (!after) {
+      throw new Error(
+        `The dependency was not created: Favro accepted the request but ${cardId} still has no dependency on ${otherId}. Nothing changed.`
+      );
+    }
+    if (Boolean(after.isBefore) !== isBefore) {
+      throw new Error(
+        `The dependency direction did not change: ${cardId} is still on the other side of ${otherId}. Nothing changed.`
+      );
+    }
+  } else if (after) {
     throw new Error(
       `The dependency was not removed: ${cardId} still depends on ${otherId} after the request. Nothing changed.`
     );
