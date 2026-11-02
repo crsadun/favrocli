@@ -2,6 +2,16 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.8.1 - 2026-11-02
+
+Clearer message when `favro delete` gets an unknown card.
+
+- The Favro API returns 403 (not an empty list) when a card is resolved by a
+  sequential id that does not exist or that the user cannot see. `favro delete` now
+  maps that 403 on the initial read to "Card not found, or you cannot access it",
+  instead of the generic "refused the request". A 403 on the delete itself still
+  shows the refusal message.
+
 ## 1.8.0 - 2026-11-02
 
 Delete a card.

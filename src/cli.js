@@ -26,7 +26,7 @@ import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry, re
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.8.0';
+const VERSION = '1.8.1';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -1606,7 +1606,18 @@ async function commandDelete(args, options) {
     throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
   }
 
-  const cards = await api.cardsBySequentialId(cardId);
+  // Resolve the card first. The API returns 403 (not an empty list) for a
+  // sequential id that does not exist or that the user cannot see, so map that to
+  // a clear "not found" message instead of the generic refusal.
+  let cards;
+  try {
+    cards = await api.cardsBySequentialId(cardId);
+  } catch (error) {
+    if (error instanceof FavroError && error.status === 403) {
+      throw new Error(`Card not found, or you cannot access it: ${cardId}. The tool did not delete anything.`);
+    }
+    throw error;
+  }
   if (cards.length === 0) throw new Error(`Card not found: ${cardId}. The tool did not delete anything.`);
   const cardCommonId = cards[0].cardCommonId;
   const name = cards[0].name;
