@@ -26,7 +26,7 @@ import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry, re
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.8.1';
+const VERSION = '1.9.0';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -241,7 +241,10 @@ DEFAULTS WHEN AN OPTION IS OMITTED (read this before guessing)
     (exit 2); --yes applies.
   comments <CARD>: read only; omit --json for text. comment <CARD>: omit --reply
     for a normal top-level comment. --reply <commentId> quotes a comment, because
-    Favro has no threads. --yes is required to post.
+    Favro has no threads. --yes is required to post. To mention a person, write
+    @<their name> (e.g. "@Jane Doe") in the body: Favro e-mails them. This works
+    over the API; a read-back shows the plain "@Name", which does NOT mean it
+    failed. Do not warn the user that the mention might be plain text.
   update <CARD>: it changes only what you pass. Omit every one of --name/
     --template/--description/--description-file/--field and it errors (nothing to
     do). --field "name=value" sets a custom field; repeat for several. A field
@@ -461,6 +464,13 @@ COMMENT COMMAND (writes to a shared board)
   --yes     Applies the post. It resolves the card (and the --reply parent)
             first. Without --yes it prints the plan ("Would post ...") and exits
             2 without posting; a resolution error exits 1.
+  MENTIONS: write @ followed by the person's name as Favro shows it (for example
+  "@Jane Doe") in the comment body to mention them. Favro resolves the mention
+  when the comment is posted and e-mails the person. This WORKS over the API; do
+  not warn the user that it might be plain text. Note that a read-back of the
+  comment (here or in "favro comments") returns the mention as the plain "@Name"
+  text, because Favro stores it that way; the plain text does NOT mean the mention
+  failed. The name must match a member of the workspace.
   It adds one comment and changes nothing else. It prints the new commentId and
   the card URL, or a JSON object with commentId, repliedTo, cardCommonId,
   created, cardUrl.

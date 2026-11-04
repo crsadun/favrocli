@@ -1,4 +1,4 @@
-# favroclient v1.8.1
+# favroclient v1.9.0
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -370,6 +370,13 @@ favro comment ABC-5001 --body "Agreed" --reply EXAMPLECOMMENTID1 --yes
 Give the text with `--body <text>` or `--body-file <path>`, not both. The command
 resolves the card first, so a wrong id fails before any write. It prints the new
 `commentId` and the card URL. It changes nothing else on the card or the board.
+
+**Mentions:** write `@` and the person's name as Favro shows it (for example
+`@Jane Doe`) in the comment body. Favro resolves the mention when the comment
+is posted and e-mails the person. This works over the API. A read-back (here or in
+`favro comments`) returns the mention as the plain `@Name` text, because Favro
+stores it that way; the plain text does not mean the mention failed. The name must
+match a member of the workspace.
 
 **Replies:** Favro card comments are a **flat list** — the API has no threads
 (measured: it ignores every parent/reply field). So `--reply <commentId>` does

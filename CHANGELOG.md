@@ -2,6 +2,18 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.9.0 - 2026-11-04
+
+Document that @mentions in comments work over the API.
+
+- `favro comment` already posts mentions: write `@` and the person's name as Favro
+  shows it (for example `@Jane Doe`) in the comment body, and Favro resolves the
+  mention and e-mails the person. Measured that this works over the API. A read of
+  the comment (in `favro comments`) returns the mention as plain `@Name` text,
+  because Favro stores it that way; the plain text does not mean the mention failed.
+- Added this to `favro help`, `favro help --llm` and the README, so an agent does
+  not wrongly warn that the mention might be plain text. No behaviour change.
+
 ## 1.8.1 - 2026-11-02
 
 Clearer message when `favro delete` gets an unknown card.
