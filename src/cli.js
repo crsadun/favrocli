@@ -22,11 +22,12 @@ import { DEFAULT_BASE_URL, DEFAULT_WEB_URL } from './api.js';
 import { buildLookup, exportCard } from './export.js';
 import { listCards, resolveBoard } from './list.js';
 import { cardLinks } from './links.js';
+import { collectMine } from './mine.js';
 import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry, resolveUserId } from './fields.js';
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.9.0';
+const VERSION = '1.10.0';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -43,6 +44,7 @@ Usage:
   favro depend <cardId|url> (--on <OTHER> [--before|--after] | --remove <OTHER>) --yes
   favro delete <cardId|url> [--board <name|id|url> | --all-boards] --yes [--json]
   favro comments <cardId|url> [--json] [credential options]
+  favro mine     [--board <name|id|url>]... [--pin <cardId>]... [--prev <file>] [--out <file>]
   favro comment <cardId|url> --body <text> [--reply <commentId>] --yes [credential options]
   favro template [show | builtin | info | save [--force] | sync --board <b> --yes]
   favro create --board <name|id> --name <text> [create options] --yes
@@ -178,7 +180,7 @@ Order of precedence: command line, then environment, then stored credentials.
 Environment:
   FAVRO_EMAIL, FAVRO_TOKEN, FAVRO_TOKEN_FILE, FAVRO_PASSWORD,
   FAVRO_PASSWORD_FILE, FAVRO_ORGANIZATION_ID, FAVRO_API_BASE_URL,
-  FAVRO_WEB_URL, FAVRO_CONFIG_DIR, FAVRO_ASSET_HOSTS
+  FAVRO_WEB_URL, FAVRO_KEY_PREFIX, FAVRO_CONFIG_DIR, FAVRO_ASSET_HOSTS
 
 The credentials and the Favro locations live in ~/.favrocli/credentials.json.
 
@@ -441,6 +443,33 @@ DELETE COMMAND (writes to a shared board)
   (exit 1) if it is still there, because the API can accept a request and silently
   ignore it. It changes nothing else.
   JSON output: {applied, card, cardCommonId, scope, boards}.
+
+MINE COMMAND (read only)
+  favro mine [--board <B>]... [--pin <CARD>]... [--prev <file>] [--out <file>]
+             [--key-prefix <text>]
+
+  Print one JSON snapshot of every card that the user takes part in. A card is
+  in the set when the user is an assignee, created it, is in a members custom
+  field, is mentioned ("@<name>") in the description or a comment, or wrote a
+  comment. A card from --prev stays in the set until it was archived in two
+  snapshots in a row. --pin adds a card always.
+  --board   Boards to scan (repeat). Omitted: the boards from --prev plus the
+            boards that hold the user's todo-list cards.
+  --prev    The previous snapshot. Comments are read only for cards in the set
+            and for active cards whose comment count changed, so a run with
+            --prev costs fewer API calls. Pass the whole previous output back.
+            A missing file counts as no previous snapshot.
+  --out     Write the snapshot to this file (atomic) instead of stdout.
+  --key-prefix  Text before the sequential id in "key", for example "ABC-".
+            Omitted: FAVRO_KEY_PREFIX, then the stored "key-prefix" config
+            value, else none.
+  JSON: {version, provider, me:{id,name}, takenAt, cards:[{id, key, title, url,
+  why:[...], fields:{<name>: <text>}, comments:[{id, author, authorId, mine,
+  created, lastUpdated, text, mentionsMe}]}], scan:{boards, numComments}}.
+  "why" values: assignee, created, mentioned, commented, member-field:<name>,
+  pinned, previous. "fields" is a flat map of readable text (Board, Column,
+  Archived, Members, Tags, Tasks, Dependencies, Attachments, Start, Due, every
+  custom field, Description), so two snapshots compare without Favro knowledge.
 
 COMMENTS COMMAND (read only)
   favro comments <CARD> [--json]
@@ -745,6 +774,7 @@ async function commandConfig(args, options) {
     process.stdout.write(`Organization:     ${config.organizationId || 'not set'}\n`);
     process.stdout.write(`Favro API:        ${config.baseUrl}\n`);
     process.stdout.write(`Favro web:        ${config.webUrl}\n`);
+    process.stdout.write(`Key prefix:       ${config.keyPrefix || '(none)'}\n`);
     process.stdout.write(`Token storage:    ${config.storage}\n`);
     return;
   }
@@ -753,7 +783,7 @@ async function commandConfig(args, options) {
     const key = args[1];
     const value = args[2];
     if (!key || value === undefined) {
-      throw new Error('Usage: favro config set <base-url|org|email> <value>');
+      throw new Error('Usage: favro config set <base-url|web-url|org|email|key-prefix> <value>');
     }
     const keyMap = {
       'base-url': 'baseUrl',
@@ -762,9 +792,11 @@ async function commandConfig(args, options) {
       weburl: 'webUrl',
       org: 'organizationId',
       email: 'email',
+      'key-prefix': 'keyPrefix',
+      keyprefix: 'keyPrefix',
     };
     const field = keyMap[key.toLowerCase()];
-    if (!field) throw new Error(`Unknown config key: ${key}. Use base-url, web-url, org or email.`);
+    if (!field) throw new Error(`Unknown config key: ${key}. Use base-url, web-url, org, email or key-prefix.`);
 
     const { file } = await updateConfig({ [field]: value });
     process.stdout.write(`Set ${key} = ${value}\nSaved to ${file}\n`);
@@ -1746,6 +1778,44 @@ async function commandDelete(args, options) {
   process.stdout.write(doneLine + '\n');
 }
 
+async function commandMine(options) {
+  const { api, credentials } = await makeApi(options);
+  if (!credentials.organizationId) {
+    throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
+  }
+  let prev = null;
+  if (options.prev) {
+    try {
+      prev = JSON.parse(await fs.readFile(options.prev, 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw new Error(`Could not read --prev ${options.prev}: ${error.message}`);
+    }
+  }
+  const log = (message) => {
+    if (options.verbose) process.stderr.write(`[mine] ${message}\n`);
+  };
+  const lookup = await buildLookup(api, { verbose: Boolean(options.verbose) });
+  const snapshot = await collectMine({
+    api,
+    lookup,
+    email: credentials.email,
+    boardArgs: asArray(options.board),
+    pins: asArray(options.pin).map(extractCardId),
+    prev,
+    keyPrefix: credentials.keyPrefix,
+    log,
+  });
+  const text = JSON.stringify(snapshot, null, 2) + '\n';
+  process.stderr.write(`${snapshot.cards.length} card(s) in the set.\n`);
+  if (options.out) {
+    const temp = options.out + '.tmp';
+    await fs.writeFile(temp, text, 'utf8');
+    await fs.rename(temp, options.out);
+    return;
+  }
+  process.stdout.write(text);
+}
+
 async function commandComments(args, options) {
   const cardArg = args[0];
   if (!cardArg) throw new Error('Give a card: favro comments <CARD>');
@@ -1943,6 +2013,8 @@ async function main() {
       return commandDepend(positional.slice(1), options);
     case 'delete':
       return commandDelete(positional.slice(1), options);
+    case 'mine':
+      return commandMine(options);
     case 'comments':
       return commandComments(positional.slice(1), options);
     case 'comment':

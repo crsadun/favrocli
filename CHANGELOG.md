@@ -2,6 +2,24 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.10.0 - 2026-11-07
+
+A snapshot of "my" cards for change tracking.
+
+- New read-only command `favro mine`. It prints one JSON snapshot of every card the
+  user takes part in: assignee, creator, a members custom field, a mention in the
+  description or a comment, or an own comment. The `fields` map holds readable text,
+  so a consumer compares two snapshots without Favro knowledge.
+- `--prev <file>` passes the previous snapshot. Comments are then read only for
+  cards in the set and for active cards whose comment count changed. A card from
+  the previous snapshot stays in the set until it was archived in two runs in a row.
+- `--pin <CARD>` adds a card always. `--board` chooses the boards to scan; without
+  it, the boards from `--prev` and the boards of the todo-list cards.
+- The snapshot removes the signature query from presigned S3 image links, because
+  Favro signs them again on every read.
+- New config key `key-prefix` (and `--key-prefix`, `FAVRO_KEY_PREFIX`): the text
+  before the sequential id, for example `ABC-`. The API does not expose it.
+
 ## 1.9.0 - 2026-11-04
 
 Document that @mentions in comments work over the API.

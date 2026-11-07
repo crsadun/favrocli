@@ -107,6 +107,7 @@ export async function readPublicConfig() {
     organizationId: record.organizationId || null,
     baseUrl: record.baseUrl || DEFAULT_BASE_URL,
     webUrl: record.webUrl || DEFAULT_WEB_URL,
+    keyPrefix: record.keyPrefix || '',
     storage: record.enc === 'base64' || !record.enc ? 'file permissions (not encrypted)' : record.enc,
   };
 }
@@ -202,6 +203,11 @@ export function resolveWebUrl(options = {}, record = null) {
   return options.webUrl || process.env.FAVRO_WEB_URL || record?.webUrl || DEFAULT_WEB_URL;
 }
 
+/** Find the text before a sequential id, for example "ABC-". The order is: command line, environment, stored file. */
+export function resolveKeyPrefix(options = {}, record = null) {
+  return options.keyPrefix ?? process.env.FAVRO_KEY_PREFIX ?? record?.keyPrefix ?? '';
+}
+
 /**
  * Resolve every credential.
  * The command line wins over the environment, and the environment wins over
@@ -233,6 +239,7 @@ export async function loadCredentials(options = {}) {
     organizationId,
     baseUrl,
     webUrl,
+    keyPrefix: resolveKeyPrefix(options, record),
     emailSource: email.source,
     tokenSource,
     source: tokenSource,

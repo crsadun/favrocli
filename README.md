@@ -1,4 +1,4 @@
-# favroclient v1.9.0
+# favroclient v1.10.0
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -345,6 +345,40 @@ type: a select takes the value name, a rating a number 0-5, a members field a
 user name or e-mail, a tags field tag names (comma-separate several). Run `favro
 field list --board <BOARD>` to see the fields and their allowed values.
 
+## A snapshot of my cards
+
+`favro mine` prints one JSON snapshot of every card that you take part in. It is
+read only. A tool that runs it each day and compares two snapshots sees every
+change on those cards, because the Favro API has no activity log and no
+`lastUpdated` on a card.
+
+```powershell
+favro config set key-prefix ABC-          # once: the text before the sequential id
+favro mine --out C:\temp\mine.json
+favro mine --prev C:\temp\mine.json --out C:\temp\mine.json   # the next run
+favro mine --board "My Board" --pin ABC-1001
+```
+
+A card is in the set when you are an assignee, you created it, you are in a
+members custom field (for example `Reported by`), the description or a comment
+mentions you (`@<your name>`), or you wrote a comment. A card from `--prev`
+stays in the set until it was archived in two runs in a row. `--pin` adds a card
+always.
+
+Without `--board`, the command scans the boards from `--prev` and the boards
+that hold your todo-list cards. A card on another board is found only when you
+are its assignee, or when you pass its board or pin it.
+
+With `--prev`, comments are read only for cards in the set and for active cards
+whose comment count changed. Measured on My Board (a few hundred cards): the
+first run takes about 45 s, a run with `--prev` about 7 s.
+
+Each card has `id`, `key`, `title`, `url`, `why` (the reasons it is in the set),
+`fields` (a flat map of readable text: Board, Column, Archived, Members, Tags,
+Tasks, Dependencies, Attachments, Start, Due, every custom field, Description)
+and `comments`. `favro help --llm` has the full layout. Signed S3 image links lose
+their signature query, so the text does not change on every run.
+
 ## Read and add comments
 
 `favro comments` lists the comments on a card with their ids. It is read only.
@@ -464,6 +498,7 @@ in a shared or a OneDrive-synced folder. Use `--out` to choose another folder.
 | `FAVRO_ORGANIZATION_ID` | Organization id |
 | `FAVRO_API_BASE_URL` | Favro API location. Default `https://favro.com/api/v1` |
 | `FAVRO_WEB_URL` | Favro web location. Default `https://favro.com` |
+| `FAVRO_KEY_PREFIX` | Text before the sequential id in `favro mine`, for example `ABC-` |
 | `FAVRO_CONFIG_DIR` | Where to store the credentials. Default `~/.favrocli` |
 | `FAVRO_ASSET_HOSTS` | Extra hosts to download linked files from, comma separated |
 
@@ -517,6 +552,7 @@ src/config.js    Credential store (base64, file permissions), env fallback
 src/api.js       HTTP client: auth, headers, pagination, rate limit back off
 src/list.js      Resolves a board and lists its cards
 src/links.js     Parent, children, dependencies and description links
+src/mine.js      The snapshot of my cards (favro mine)
 src/fields.js    Lists a board's custom fields and builds field updates
 src/template.js  The built-in card skeleton and its capture date
 src/assets.js    Finds asset URLs, downloads them, rewrites the links

@@ -31,7 +31,7 @@ function formatDuration(milliseconds) {
  * uses "Single select" and "Voting", while the documentation says "Status" and
  * "Vote". Both spellings are handled.
  */
-function formatCustomField(entry, definition, lookup) {
+export function formatCustomField(entry, definition, lookup) {
   const type = definition?.type || entry.type || 'Unknown';
   const items = definition?.customFieldItems || [];
   const itemName = (id) => items.find((item) => item.customFieldItemId === id)?.name || id;
