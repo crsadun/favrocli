@@ -1,4 +1,4 @@
-# favroclient v1.10.0
+# favroclient v1.10.1
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -405,12 +405,14 @@ Give the text with `--body <text>` or `--body-file <path>`, not both. The comman
 resolves the card first, so a wrong id fails before any write. It prints the new
 `commentId` and the card URL. It changes nothing else on the card or the board.
 
-**Mentions:** write `@` and the person's name as Favro shows it (for example
-`@Jane Doe`) in the comment body. Favro resolves the mention when the comment
-is posted and e-mails the person. This works over the API. A read-back (here or in
-`favro comments`) returns the mention as the plain `@Name` text, because Favro
-stores it that way; the plain text does not mean the mention failed. The name must
-match a member of the workspace.
+**Mentions:** write the name in square brackets with `@`, as Favro shows it (for
+example `[@Jane Doe]`), in the comment body. A plain `@Jane Doe` without the
+brackets stays plain text and is not a mention (confirmed on a test card). The name must match a member of the workspace.
+
+**Links:** put each URL on its own line, after a blank line. A URL at the end of a
+sentence did not show as a link (same comment). After the fix the stored text was
+`...ready for test: \n\nhttps://github.com/...`. Read the comment back with
+`favro comments <CARD> --json` to check both.
 
 **Replies:** Favro card comments are a **flat list** — the API has no threads
 (measured: it ignores every parent/reply field). So `--reply <commentId>` does

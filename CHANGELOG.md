@@ -2,6 +2,16 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.10.1 - 2026-11-09
+
+Correct the rule for mentions and links in comments. No behaviour change.
+
+- A mention needs square brackets: `[@Jane Doe]`. A plain `@Jane Doe` stays
+  plain text and is not a mention (measured 2026-11-09). 1.9.0 said the opposite.
+- A URL at the end of a sentence did not show as a link. Put each URL on its own
+  line, after a blank line.
+- README and `help --llm` say this, and tell the agent to read the comment back.
+
 ## 1.10.0 - 2026-11-07
 
 A snapshot of "my" cards for change tracking.
