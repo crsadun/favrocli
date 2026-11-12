@@ -2,6 +2,23 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.11.0 - 2026-11-12
+
+Card tags on `favro update`.
+
+- `favro update <CARD> --tag <name>` adds a card tag; `--untag <name>` removes one.
+  Repeat either for several. The name is matched against the organization's tags,
+  case-insensitive, with emoji; the variation selector U+FE0F is ignored. A tag id
+  works too. An unknown or ambiguous name fails before any write, with the
+  candidates.
+- A tag that the card already has (`--tag`) or does not have (`--untag`) is
+  reported as unchanged, not as an error.
+- The tool reads the card back after the write and exits 1 if the tags are not as
+  planned. `--json` includes `tags.added`, `tags.removed` and `tags.unchanged`.
+- API (measured 2026-11-12): `PUT /cards/{cardId}` takes `addTagIds`/`removeTagIds`
+  and `addTags`/`removeTags`. `tags` in a `PUT` is ignored (HTTP 200, no change).
+- Unit tests without network (`npm test`, `node --test`).
+
 ## 1.10.1 - 2026-11-09
 
 Correct the rule for mentions and links in comments. No behaviour change.

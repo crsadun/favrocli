@@ -24,10 +24,11 @@ import { listCards, resolveBoard } from './list.js';
 import { cardLinks } from './links.js';
 import { collectMine } from './mine.js';
 import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry, resolveUserId } from './fields.js';
+import { planTagChange, tagRequestBody, formatTagPlan, tagPlanJson, tagDifferences } from './tags.js';
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.10.1';
+const VERSION = '1.11.0';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -50,6 +51,7 @@ Usage:
   favro create --board <name|id> --name <text> [create options] --yes
   favro update <cardId|url> [--name <text>] [--template] [--field "name=value"]
                [--assign <user>] [--unassign <user>]
+               [--tag <name>] [--untag <name>]
                [--column <name|id> [--board <name|id|url>]] --yes
   favro version
   favro help [--llm]
@@ -76,7 +78,11 @@ the template's tasks and custom fields stay on the card.
 
 Update options: --name, --template, --template-file, --description,
   --description-file, --field, --assign, --unassign, --complete, --uncomplete,
-  --column, --board, --yes. The card is a sequential id or a URL.
+  --tag, --untag, --column, --board, --yes. The card is a sequential id or a URL.
+  --tag "<name>" adds a card tag; --untag "<name>" removes one. Repeat either for
+  several. The name is matched against the organization's tags (case-insensitive,
+  emoji included); a tag id works too. An unknown or ambiguous name changes
+  nothing. A tag the card already has (--tag) or lacks (--untag) is "unchanged".
   --assign "<user>" adds an assignee; --unassign "<user>" removes one. The user
   is a name or an e-mail (case-insensitive). Repeat either for several. An
   assignee is the person on the card, not the "Reported by" field (that is --field).
@@ -354,11 +360,13 @@ UPDATE COMMAND (writes to a shared board)
                [--template-file <path>] [--field "name=value" ...]
                [--assign <user> ...] [--unassign <user> ...]
                [--complete <user> ...] [--uncomplete <user> ...]
+               [--tag <name> ...] [--untag <name> ...]
                [--column <name|id> [--board <name|id|url>]] --yes [--json]
 
-  Changes the card name, its description, its custom fields, its assignees,
-  and/or its column. It resolves the card and every --field, --assign,
-  --unassign, --complete, --uncomplete and --column before the write, so a wrong
+  Changes the card name, its description, its custom fields, its assignees, its
+  tags and/or its column. It resolves the card and every --field, --assign,
+  --unassign, --complete, --uncomplete, --tag, --untag and --column before the
+  write, so a wrong
   id, an unknown field, an ambiguous name, or a bad value changes nothing.
   Without --yes it prints the plan ("Would move ..." / "Would update ...") and
   exits 2 without writing; a resolution error exits 1. Pass --yes to apply.
@@ -386,8 +394,24 @@ UPDATE COMMAND (writes to a shared board)
     (it lists the boards). --board <name|id|url> chooses the board. The column is
     matched by name (case-insensitive) or id; several matches are refused with
     the ids. The API move uses PUT /cards with columnId AND widgetCommonId.
+  --tag "<name>" / --untag "<name>" add or remove a CARD TAG (the tags the board
+    shows on the card, e.g. "🐛 Bug", "⚠️ Prod issue"). Repeat for several. The
+    name is matched against the organization's tags (GET /tags),
+    case-insensitive; the emoji variation selector U+FE0F is ignored. A tag id
+    works too. An unknown name is REFUSED with the tags that contain the text; a
+    name that matches several tags is REFUSED with their ids. A tag the card
+    already has (--tag) or does not have (--untag) is NOT an error: it is
+    reported as unchanged ("Tag ... unchanged: already on the card"). If every
+    tag is unchanged and nothing else changes, the plan says "Nothing to
+    change." (still exit 2 without --yes; exit 0 with --yes and no write).
+    After the write the tool reads the card back and exits 1 if the tags are not
+    as planned. --json adds "tags": {"added":[{tagId,name}], "removed":[...],
+    "unchanged":[{tagId,name,reason}]}. A card tag is NOT a Tags custom field
+    (set that with --field). API (measured 2026-11-12): PUT /cards takes
+    addTagIds/removeTagIds (the tool sends these) or addTags/removeTags (names);
+    "tags" in a PUT is ignored (200, no change).
   "changed" lists what changed, e.g. ["name","field:Business Priority",
-    "assign:Cristiano Sadun"].
+    "assign:Cristiano Sadun","tag:🐛 Bug","untag:Epic"].
   Find fields and values with "favro field list --board <BOARD>".
 
 FIELD COMMAND (read only)
@@ -1281,6 +1305,8 @@ async function commandUpdate(args, options) {
   const completeTokens = asArray(options.complete);
   const uncompleteTokens = asArray(options.uncomplete);
   const moveColumn = options.column;
+  const tagTokens = asArray(options.tag);
+  const untagTokens = asArray(options.untag);
 
   if (
     !name &&
@@ -1290,10 +1316,12 @@ async function commandUpdate(args, options) {
     unassignTokens.length === 0 &&
     completeTokens.length === 0 &&
     uncompleteTokens.length === 0 &&
+    tagTokens.length === 0 &&
+    untagTokens.length === 0 &&
     !moveColumn
   ) {
     throw new Error(
-      'Nothing to update. Give --name, --description, --description-file, --template, --field, --assign, --unassign, --complete, --uncomplete, or --column.'
+      'Nothing to update. Give --name, --description, --description-file, --template, --field, --assign, --unassign, --complete, --uncomplete, --tag, --untag, or --column.'
     );
   }
 
@@ -1449,41 +1477,90 @@ async function commandUpdate(args, options) {
     changed.push(`column:${fromName} -> ${targetColumn.name}`);
   }
 
+  // Card tags (not a Tags custom field). Resolve every name against the
+  // organization's tags before the write. The tags belong to the card, so every
+  // placement shows the same tags; the write goes to the board placement, as for
+  // dependencies, unless a column move already chose the placement.
+  let tagPlan = null;
+  if (tagTokens.length > 0 || untagTokens.length > 0) {
+    const orgTags = await api.tags();
+    tagPlan = planTagChange({
+      cardTagIds: card.tags || [],
+      addTokens: tagTokens,
+      removeTokens: untagTokens,
+      orgTags,
+    });
+    Object.assign(body, tagRequestBody(tagPlan));
+    for (const tag of tagPlan.add) changed.push('tag:' + tag.name);
+    for (const tag of tagPlan.remove) changed.push('untag:' + tag.name);
+    if (!move) {
+      const boardPlacement = cards.find((e) => e.widgetCommonId);
+      if (boardPlacement) targetCardId = boardPlacement.cardId;
+    }
+  }
+
   const result = {
     sequentialId: card.sequentialId,
     cardId: targetCardId,
     cardCommonId: card.cardCommonId,
     changed,
     move,
+    tags: tagPlan ? tagPlanJson(tagPlan) : undefined,
     applied: Boolean(options.yes),
   };
+  const isTagChange = (c) => c.startsWith('tag:') || c.startsWith('untag:');
+  const nothingToWrite = Object.keys(body).length === 0;
 
   // Everything is resolved. Without --yes, print the plan and stop (exit 2).
   if (!options.yes) {
     if (options.json) {
       process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     } else {
-      const others = changed.filter((c) => !c.startsWith('column:'));
+      const others = changed.filter((c) => !c.startsWith('column:') && !isTagChange(c));
       if (move) {
         process.stdout.write(
           `Would move ${card.sequentialId} on ${move.board} from "${move.from}" to "${move.to}".\n`
         );
       }
       if (others.length) process.stdout.write(`Would update ${card.sequentialId}: ${others.join(', ')}.\n`);
-      process.stdout.write('Re-run with --yes to apply.\n');
+      if (tagPlan) {
+        for (const line of formatTagPlan(tagPlan)) process.stdout.write(`${card.sequentialId}: ${line}\n`);
+      }
+      process.stdout.write(nothingToWrite ? 'Nothing to change.\n' : 'Re-run with --yes to apply.\n');
     }
     process.exitCode = 2;
     return;
   }
 
-  await api.updateCard(targetCardId, body);
+  if (!nothingToWrite) await api.updateCard(targetCardId, body);
+
+  // Read the card again and check that the tags are as planned.
+  if (tagPlan && (tagPlan.add.length || tagPlan.remove.length)) {
+    const after = await api.cardsBySequentialId(String(card.sequentialId));
+    const entity = after.find((e) => e.cardId === targetCardId) || after[0];
+    const diff = tagDifferences(entity?.tags || [], tagPlan.expectedTagIds);
+    if (diff.missing.length || diff.extra.length) {
+      throw new Error(
+        `Card ${card.sequentialId}: the tags are not as planned after the write. ` +
+          `Missing tag ids: ${diff.missing.join(', ') || '-'}. Unexpected tag ids: ${diff.extra.join(', ') || '-'}.`
+      );
+    }
+  }
 
   if (options.json) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     return;
   }
-  process.stdout.write(`Updated card ${card.sequentialId}. Changed: ${result.changed.join(', ')}.\n`);
+  const notTags = result.changed.filter((c) => !isTagChange(c));
+  if (nothingToWrite) process.stdout.write(`Card ${card.sequentialId}: nothing to change.\n`);
+  else if (notTags.length) process.stdout.write(`Updated card ${card.sequentialId}. Changed: ${notTags.join(', ')}.\n`);
   if (move) process.stdout.write(`Moved from "${move.from}" to "${move.to}".\n`);
+  if (tagPlan) {
+    for (const line of formatTagPlan(tagPlan, { planned: false })) {
+      process.stdout.write(`${card.sequentialId}: ${line}\n`);
+    }
+    if (tagPlan.add.length || tagPlan.remove.length) process.stdout.write('Read back: the tags are as planned.\n');
+  }
 }
 
 async function commandDepend(args, options) {

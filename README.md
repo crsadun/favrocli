@@ -1,4 +1,4 @@
-# favroclient v1.10.1
+# favroclient v1.11.0
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -306,6 +306,8 @@ favro update ABC-6001 --assign "Cristiano Sadun" --complete "Cristiano Sadun" --
 favro update ABC-6001 --uncomplete "Cristiano Sadun" --yes
 favro update ABC-4001 --column "Done" --yes
 favro update ABC-7001 --board "My Board" --column "In progress" --yes
+favro update ABC-8001 --tag "🐛 Bug" --tag "⚠️ Prod issue" --yes
+favro update ABC-8001 --untag "Tech debt" --yes
 ```
 
 `create` needs a board (a widget), not a collection. On a board with a default
@@ -317,9 +319,9 @@ and fields stay). On a board with no default template, give the description with
 one of `--template`, `--description` or `--description-file`. Repeat `--tag` for
 several tags. `create` prints the new card's sequential id, cardId and URL.
 
-`update` changes the card name, description, custom fields, and/or assignees. It
-resolves the card and every `--field`, `--assign` and `--unassign` before the
-write, so a wrong id, an unknown field, an ambiguous name, or a bad value changes
+`update` changes the card name, description, custom fields, assignees, tags
+and/or column. It resolves the card and every `--field`, `--assign`,
+`--unassign`, `--tag`, `--untag` and `--column` before the write, so a wrong id, an unknown field, an ambiguous name, or a bad value changes
 nothing.
 
 `--assign "<user>"` adds an assignee; `--unassign "<user>"` removes one. The user
@@ -337,6 +339,27 @@ uses the card's only board, and refuses with the list if the card is on more tha
 one. `--board <name, id or URL>` chooses the board. The column is matched by name
 (case-insensitive) or id; several matches are refused with the ids. It prints the
 old and the new column.
+
+`--tag "<name>"` adds a card tag (the tags the board shows on the card);
+`--untag "<name>"` removes one. Repeat either for several. The name is matched
+against the organization's tags, case-insensitive; the emoji variation selector
+(U+FE0F) is ignored, so `"⚠ Prod issue"` matches `"⚠️ Prod issue"`. A tag id works
+too. An unknown name fails with the tags that contain the text; a name that
+matches several tags fails with their ids. A tag that the card already has
+(`--tag`) or does not have (`--untag`) is reported as unchanged, not as an error.
+After the write the tool reads the card again and exits 1 if the tags are not as
+planned. `--json` gives `tags.added`, `tags.removed` and `tags.unchanged`. A card
+tag is not a Tags custom field; set that with `--field`.
+
+Card tags in the API (measured 2026-11-12, on a throwaway card): `PUT
+/cards/{cardId}` takes `addTagIds`/`removeTagIds` (tag ids) and
+`addTags`/`removeTags` (tag names); all four work. `tags` in a `PUT` is ignored:
+HTTP 200, no change, with ids or names. `tags` works only in `POST /cards` (create,
+names). `addTags` with a name that matches no tag may create a new organization
+tag (not tested),
+so the tool resolves the name first and sends `addTagIds`. The tags belong to the
+card: every placement of the card shows the same tags. The tool writes to the
+board placement.
 
 `--field "<name>=<value>"` sets a custom field; repeat it for several. The field
 is matched by name (case-insensitive) among the board's fields, or by id. A name
@@ -556,9 +579,11 @@ src/list.js      Resolves a board and lists its cards
 src/links.js     Parent, children, dependencies and description links
 src/mine.js      The snapshot of my cards (favro mine)
 src/fields.js    Lists a board's custom fields and builds field updates
+src/tags.js      Resolves card tag names and plans a tag change
 src/template.js  The built-in card skeleton and its capture date
 src/assets.js    Finds asset URLs, downloads them, rewrites the links
 src/export.js    Builds card.md from the card, the comments and the reference data
+test/            Unit tests without network: npm test
 ```
 
 ## Give it to a colleague
