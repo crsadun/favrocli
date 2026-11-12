@@ -1,4 +1,4 @@
-# favroclient v1.11.0
+# favroclient v1.11.1
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -426,7 +426,8 @@ favro comment ABC-5001 --body "Agreed" --reply EXAMPLECOMMENTID1 --yes
 
 Give the text with `--body <text>` or `--body-file <path>`, not both. The command
 resolves the card first, so a wrong id fails before any write. It prints the new
-`commentId` and the card URL. It changes nothing else on the card or the board.
+`commentId` and the card URL. On a card with a description, Favro also adds a
+block to the description (see "API comments add a block to the description").
 
 **Mentions:** write the name in square brackets with `@`, as Favro shows it (for
 example `[@Jane Doe]`), in the comment body. A plain `@Jane Doe` without the
@@ -441,6 +442,43 @@ sentence did not show as a link (same comment). After the fix the stored text wa
 (measured: it ignores every parent/reply field). So `--reply <commentId>` does
 not make a thread. It posts a new comment that **quotes** the parent, so it reads
 as a reply. Get the id from `favro comments <CARD>`.
+
+### API comments add a block to the description
+
+Every comment that `favro comment` posts on a card with a description also adds
+a block at the top of the description: "<user> started a comment thread via API
+on <date>", with a comment icon and a delete icon. The tool cannot avoid it.
+
+Measured 2026-11-12 on two private test cards (in the personal todo list, no
+board; both deleted afterwards):
+
+- `POST /comments` on a card with a description: one block for each comment. A
+  comment typed in the web interface: no block.
+- `POST /comments` on a card with an empty description: no block.
+- A browser `User-Agent` and `Accept: */*` in place of the tool's headers: a block
+  all the same. Basic auth with the password was not tested.
+- The block is part of the description document, not an activity.
+  `GET /cards/{cardId}/activities` gives the same `type: "add comment"`, `source:
+  "news and follow"` for an API comment and a web comment; no activity mentions
+  "via API". The markdown description from the API does not hold the block.
+- The only field difference: an API comment has no `attachments` key; a web
+  comment has `attachments: []`.
+- The delete icon on a block removes that block at once, with no confirmation.
+  The comment stays.
+- Several blocks at once: put the cursor on the line above the blocks, select
+  them with Shift+Down (stop before the next heading), and press Backspace. The
+  blocks go; the comments stay.
+- A `PUT /cards` with the description (even unchanged) removes all blocks; the
+  comments stay. Do not use this to clean up: the same `PUT` detaches an inline
+  task list (see the template notes).
+- The block shows to everyone who opens the card, because it is in the
+  description. Whether other members get a notification or a feed entry for it
+  was not measured (one account only).
+
+The "Comments" panel: the panel at the right of an open card holds the
+comments. Its "»" button closes the panel, and the comments then disappear from
+the card view. The "Comments" button at the top right of the card opens the panel
+again. The comment icon on a block opens the panel too.
 
 ### For an LLM agent
 

@@ -28,7 +28,7 @@ import { planTagChange, tagRequestBody, formatTagPlan, tagPlanJson, tagDifferenc
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.11.0';
+const VERSION = '1.11.1';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -121,6 +121,11 @@ Comment options:
   --yes                Apply the write. Without it, the tool resolves everything,
                        prints the plan, and exits 2 (no write).
   --json               Print the new comment id and card URL as JSON.
+
+Note: on a card with a description, Favro adds a block "<user> started a comment
+thread via API" at the top of the description for every comment posted through
+the API. It cannot be avoided. Remove it in the web interface with its delete
+icon, or select several blocks and press Backspace; the comment stays.
 
 "favro comments <CARD>" lists the comments on a card with their ids, the author,
 the date and the text. It is read only. Add --json for a JSON array.
@@ -506,6 +511,13 @@ COMMENTS COMMAND (read only)
 COMMENT COMMAND (writes to a shared board)
   favro comment <CARD> --body <text> [--reply <commentId>] --yes [--json]
   favro comment <CARD> --body-file <path> --yes [--json]
+
+  WARNING (measured 2026-11-12): on a card with a description, every comment
+  posted through the API also adds a block "<user> started a comment thread via
+  API on <date>" at the top of the description. A web comment does not. Headers
+  do not change it; there is no API to remove it. It clutters the card, so post
+  one comment, not many small ones. The user removes a block in the web
+  interface (delete icon, or select several and Backspace); the comment stays.
 
   CARD      A sequential id or a full Favro card URL.
   --body / --body-file   The comment text. Give exactly one.

@@ -2,6 +2,16 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.11.1 - 2026-11-12
+
+Document the description block that API comments add. No behaviour change.
+
+- On a card with a description, every comment posted through the API adds a
+  block "<user> started a comment thread via API" to the description. A web
+  comment does not. Headers do not change it, and the API cannot remove it.
+- README (section on comments), `help` and `help --llm` describe the block, how
+  to remove it in the web interface, and how to open a closed "Comments" panel.
+
 ## 1.11.0 - 2026-11-12
 
 Card tags on `favro update`.
