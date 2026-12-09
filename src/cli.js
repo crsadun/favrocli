@@ -25,10 +25,11 @@ import { cardLinks } from './links.js';
 import { collectMine } from './mine.js';
 import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry, resolveUserId } from './fields.js';
 import { planTagChange, tagRequestBody, formatTagPlan, tagPlanJson, tagDifferences } from './tags.js';
+import { replyThreadId, threadRows, countThreads, formatThreadRows } from './comments.js';
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.11.1';
+const VERSION = '1.12.0';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -115,9 +116,9 @@ Depend options:
 Comment options:
   --body <text>        The comment text.
   --body-file <path>   Read the comment text from a file.
-  --reply <commentId>  Quote this comment as a reply. Favro has no threads, so
-                       the tool posts a new comment that quotes the parent.
-                       Get the id with "favro comments <CARD>".
+  --reply <commentId>  Post a threaded reply under this comment, the same as
+                       "Reply" in the Favro web interface. Get the id with
+                       "favro comments <CARD>".
   --yes                Apply the write. Without it, the tool resolves everything,
                        prints the plan, and exits 2 (no write).
   --json               Print the new comment id and card URL as JSON.
@@ -503,10 +504,14 @@ MINE COMMAND (read only)
 COMMENTS COMMAND (read only)
   favro comments <CARD> [--json]
 
-  List the comments on a card with their ids, in date order. Plain output per
-  comment: "[<commentId>] <author> - <ISO date>" then the text. JSON output
-  (--json): an array of {commentId, author, userId, created, lastUpdated,
-  comment, attachments}. Use it to get a commentId for "comment --reply".
+  List the comments on a card, grouped into threads. Threads are ordered by the
+  first comment's date; inside a thread the replies follow the root in date
+  order. Plain output per comment: "[<commentId>] <author> - <ISO date>" then the
+  text; a reply is indented and marked "(reply to <rootCommentId>)". JSON output
+  (--json): an array of {commentId, threadId, replyTo, author, userId, created,
+  lastUpdated, comment, attachments}. replyTo is the root comment's id for a
+  reply, or null for the first comment of a thread. Use it to get a commentId for
+  "comment --reply".
 
 COMMENT COMMAND (writes to a shared board)
   favro comment <CARD> --body <text> [--reply <commentId>] --yes [--json]
@@ -521,11 +526,12 @@ COMMENT COMMAND (writes to a shared board)
 
   CARD      A sequential id or a full Favro card URL.
   --body / --body-file   The comment text. Give exactly one.
-  --reply <commentId>    Quote this comment as a reply. IMPORTANT: Favro card
-            comments are a FLAT list with no threads (measured: the API ignores
-            every parent/reply field). So --reply does NOT make a thread; it
-            posts a new top-level comment that quotes the parent's text. Get the
-            id with "favro comments <CARD>". A wrong id fails before any write.
+  --reply <commentId>    Post a threaded reply, the same as "Reply" in the Favro
+            web interface. The tool reads the parent comment's threadId and posts
+            the new comment in that thread (measured 2026-12-09: POST /comments
+            with a threadId makes a real thread). Reply to any comment in a thread
+            and the reply lands in that thread. Get the id with "favro comments
+            <CARD>". A wrong id fails before any write.
   --yes     Applies the post. It resolves the card (and the --reply parent)
             first. Without --yes it prints the plan ("Would post ...") and exits
             2 without posting; a resolution error exits 1.
@@ -1920,31 +1926,22 @@ async function commandComments(args, options) {
   const card = cards[0];
 
   const comments = await api.comments(card.cardCommonId);
-  comments.sort((a, b) => new Date(a.created || 0) - new Date(b.created || 0));
   const users = await api.users().catch(() => []);
   const nameById = new Map(users.map((u) => [u.userId, u.name]));
 
-  const rows = comments.map((c) => ({
-    commentId: c.commentId,
-    author: nameById.get(c.userId) || c.userId,
-    userId: c.userId,
-    created: c.created || null,
-    lastUpdated: c.lastUpdated || null,
-    comment: c.comment || '',
-    attachments: (c.attachments || []).length,
-  }));
+  // Group the comments into threads. Each row carries its threadId and, for a
+  // reply, the root comment's id in replyTo.
+  const rows = threadRows(comments, nameById);
+  const threads = countThreads(rows);
 
-  process.stderr.write(`${rows.length} comment(s) on ${cardId} (${card.name}).\n`);
+  process.stderr.write(
+    `${rows.length} comment(s) in ${threads} thread(s) on ${cardId} (${card.name}).\n`
+  );
   if (options.json) {
     process.stdout.write(JSON.stringify(rows, null, 2) + '\n');
     return;
   }
-  for (const row of rows) {
-    const edited = row.lastUpdated ? ' (edited)' : '';
-    const files = row.attachments ? ` [${row.attachments} attachment(s)]` : '';
-    process.stdout.write(`[${row.commentId}] ${row.author} - ${row.created || '?'}${edited}${files}\n`);
-    process.stdout.write((row.comment.trim() || '(empty)') + '\n\n');
-  }
+  for (const line of formatThreadRows(rows)) process.stdout.write(line + '\n');
 }
 
 async function commandComment(args, options) {
@@ -1981,26 +1978,24 @@ async function commandComment(args, options) {
   }
   const card = cards[0];
 
-  // Optional reply. Favro card comments are a flat list, so this is not a true
-  // thread: it posts a new comment that quotes the parent. It needs the parent's
-  // commentId (see "favro comments <CARD>").
+  // Optional reply. Favro gives every comment a threadId; a reply is a new
+  // comment posted with the parent's threadId, so it shows in the same thread.
+  // The --reply value is the parent's commentId (see "favro comments <CARD>").
   let repliedTo = null;
+  let threadId = null;
   if (options.reply) {
     const existing = await api.comments(card.cardCommonId);
-    const parent = existing.find((c) => c.commentId === options.reply);
-    if (!parent) {
+    const resolved = replyThreadId(existing, options.reply);
+    if (resolved.error === 'not-found') {
       throw new Error(
         `No comment with id ${options.reply} on ${cardId}. Run "favro comments ${cardId}" to see the ids.`
       );
     }
-    const users = await api.users().catch(() => []);
-    const author = users.find((u) => u.userId === parent.userId)?.name || parent.userId;
-    const quoted = String(parent.comment || '')
-      .split(/\r?\n/)
-      .map((line) => '> ' + line)
-      .join('\n');
-    body = `> ${author} wrote:\n${quoted}\n\n${body}`;
-    repliedTo = parent.commentId;
+    if (resolved.error === 'no-thread') {
+      throw new Error(`Comment ${options.reply} has no threadId, so the tool cannot reply to it.`);
+    }
+    repliedTo = resolved.parentId;
+    threadId = resolved.threadId;
   }
 
   // Build the deep link from the card's collection, if it is known.
@@ -2022,10 +2017,14 @@ async function commandComment(args, options) {
   if (!options.yes) {
     if (options.json) {
       process.stdout.write(
-        JSON.stringify({ applied: false, cardId, cardCommonId: card.cardCommonId, repliedTo, cardUrl }, null, 2) + '\n'
+        JSON.stringify(
+          { applied: false, cardId, cardCommonId: card.cardCommonId, repliedTo, threadId, cardUrl },
+          null,
+          2
+        ) + '\n'
       );
     } else {
-      const what = repliedTo ? `a quoted reply to ${repliedTo}` : 'a comment';
+      const what = repliedTo ? `a reply to ${repliedTo}` : 'a comment';
       process.stdout.write(`Would post ${what} to ${cardId} (${card.name}).\n`);
       process.stdout.write('Re-run with --yes to apply.\n');
     }
@@ -2033,7 +2032,7 @@ async function commandComment(args, options) {
     return;
   }
 
-  const result = await api.createComment(card.cardCommonId, body);
+  const result = await api.createComment(card.cardCommonId, body, threadId);
 
   if (options.json) {
     process.stdout.write(
@@ -2044,6 +2043,7 @@ async function commandComment(args, options) {
           cardCommonId: card.cardCommonId,
           commentId: result.commentId,
           repliedTo,
+          threadId: result.threadId || threadId || null,
           created: result.created || null,
           cardUrl,
         },
@@ -2055,7 +2055,9 @@ async function commandComment(args, options) {
   }
 
   process.stdout.write(`Comment posted to ${cardId} (${card.name}).\n`);
-  if (repliedTo) process.stdout.write(`(quoted reply to ${repliedTo}; Favro has no threads)\n`);
+  if (repliedTo) {
+    process.stdout.write(`(threaded reply to ${repliedTo}, thread ${result.threadId || threadId})\n`);
+  }
   process.stdout.write(`commentId: ${result.commentId}\n`);
   process.stdout.write(`card:      ${cardUrl || '(no link)'}\n`);
 }

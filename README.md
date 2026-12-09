@@ -1,4 +1,4 @@
-# favroclient v1.11.1
+# favroclient v1.12.0
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -411,8 +411,11 @@ favro comments ABC-5001
 favro comments ABC-5001 --json
 ```
 
-Plain output is one block per comment: `[<commentId>] <author> - <date>` then the
-text. Use the id for a reply.
+Plain output groups the comments into threads: one block per comment,
+`[<commentId>] <author> - <date>` then the text. A reply is indented and marked
+`(reply to <rootCommentId>)`. JSON output adds `threadId` and `replyTo` to each
+comment (`replyTo` is the root comment's id for a reply, or `null` for the first
+comment of a thread). Use the id for a reply.
 
 `favro comment` adds one comment to a card. It writes to a shared board, so it
 plans first (see "The write commands plan first"): without `--yes` it resolves
@@ -438,10 +441,12 @@ sentence did not show as a link (same comment). After the fix the stored text wa
 `...ready for test: \n\nhttps://github.com/...`. Read the comment back with
 `favro comments <CARD> --json` to check both.
 
-**Replies:** Favro card comments are a **flat list** — the API has no threads
-(measured: it ignores every parent/reply field). So `--reply <commentId>` does
-not make a thread. It posts a new comment that **quotes** the parent, so it reads
-as a reply. Get the id from `favro comments <CARD>`.
+**Replies:** `--reply <commentId>` posts a real threaded reply, the same as
+"Reply" in the Favro web interface. Every Favro comment carries a `threadId`; the
+tool reads the parent comment's `threadId` and posts the new comment in that
+thread (measured 2026-12-09: `POST /comments` with a `threadId` makes a real
+thread). Reply to any comment in a thread and the reply lands in that thread. Get
+the id from `favro comments <CARD>`.
 
 ### API comments add a block to the description
 

@@ -1,3 +1,5 @@
+import { commentRequestBody } from './comments.js';
+
 // The default Favro API location. The config file or an option can override it.
 export const DEFAULT_BASE_URL = 'https://favro.com/api/v1';
 
@@ -185,9 +187,12 @@ export class FavroApi {
     return this.listAll('/comments', { cardCommonId });
   }
 
-  /** Create one comment on a card. */
-  createComment(cardCommonId, comment) {
-    return this.request('/comments', { method: 'POST', body: { cardCommonId, comment } });
+  /** Create one comment on a card. Pass threadId to reply in an existing thread. */
+  createComment(cardCommonId, comment, threadId) {
+    return this.request('/comments', {
+      method: 'POST',
+      body: commentRequestBody(cardCommonId, comment, threadId),
+    });
   }
 
   /** Create a card. `body` must include name; widgetCommonId places it on a board. */

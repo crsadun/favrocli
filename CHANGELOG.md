@@ -2,6 +2,21 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.12.0 - 2026-12-09
+
+Threaded replies. `favro comment --reply <commentId>` now posts a real threaded
+reply, the same as "Reply" in the Favro web interface, instead of a new comment
+that quotes the parent.
+
+- Every Favro comment carries a `threadId`. `--reply` reads the parent comment's
+  `threadId` and posts the new comment in that thread (`POST /comments` with a
+  `threadId`). Replying to any comment in a thread lands the reply in that thread.
+- `favro comments` groups the comments into threads: a reply is indented and
+  marked "(reply to <rootCommentId>)". JSON output adds `threadId` and `replyTo`
+  to each comment.
+- README, `help` and `help --llm` describe the new behaviour. New unit tests in
+  `test/comments.test.js` cover the request body and the thread output.
+
 ## 1.11.1 - 2026-11-12
 
 Document the description block that API comments add. No behaviour change.
