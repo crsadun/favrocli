@@ -16,8 +16,24 @@
     "package": "node scripts/package-dist.mjs",
     "test": "node --test"
   },
-  "license": "MIT",
-  "private": true,
+  "license": "Apache-2.0",
+  "author": "Cristiano Sadun <cristianosadun@hotmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/crsadun/favrocli.git"
+  },
+  "homepage": "https://github.com/crsadun/favrocli#readme",
+  "bugs": {
+    "url": "https://github.com/crsadun/favrocli/issues"
+  },
+  "keywords": [
+    "favro",
+    "favro-api",
+    "cli",
+    "cards",
+    "markdown",
+    "export"
+  ],
   "devDependencies": {
     "esbuild": "^0.28.2",
     "postject": "^1.0.0-alpha.6"

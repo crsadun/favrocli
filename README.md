@@ -649,3 +649,7 @@ PATH, and runs `favro version` and `favro help --llm` as a test. On Windows,
 without administrator rights, it changes the user PATH and says how to get the
 machine PATH. Then the colleague runs `favro login` with their own Favro API
 token. The installer sources are in `scripts/install/`.
+
+## License
+
+Apache License 2.0. Copyright 2026 Cristiano Sadun. See [LICENSE](LICENSE).
