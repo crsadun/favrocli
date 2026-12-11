@@ -259,6 +259,12 @@ resolves it in this order: `--template-file <path>`, then the
 `FAVRO_CARD_TEMPLATE_FILE` variable, then `~/.favrocli/card-template.md`, then the
 built-in default. Edit the saved file to change what `--template` emits.
 
+The built-in default is a generic example. To use your own card format, save it
+once with `favro template save` and edit `~/.favrocli/card-template.md`, or point
+`FAVRO_CARD_TEMPLATE_FILE` at a file of your own. That local override is yours
+only: it is not part of this tool and is not included in the distribution, so each
+user sets up their own.
+
 `favro template sync` refreshes the saved copy **from a board**. It creates one
 temporary card, reads the template Favro applied, then deletes the card, so it
 writes to a shared board and needs `--yes`. If the board has no default template,
