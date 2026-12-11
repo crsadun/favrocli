@@ -26,10 +26,11 @@ import { collectMine } from './mine.js';
 import { listBoardFields, fieldsForCard, resolveField, buildCustomFieldEntry, resolveUserId } from './fields.js';
 import { planTagChange, tagRequestBody, formatTagPlan, tagPlanJson, tagDifferences } from './tags.js';
 import { replyThreadId, threadRows, countThreads, formatThreadRows } from './comments.js';
+import { guessMimeType, formatSize, ensureWithinLimit } from './attach.js';
 import { CARD_TEMPLATE, CARD_TEMPLATE_CAPTURED, CARD_TEMPLATE_SOURCE } from './template.js';
 
 // Keep this in step with the "version" field in package.json.
-const VERSION = '1.12.0';
+const VERSION = '1.13.0';
 
 const USAGE = `favro ${VERSION} - read Favro cards from the command line.
 
@@ -48,6 +49,7 @@ Usage:
   favro comments <cardId|url> [--json] [credential options]
   favro mine     [--board <name|id|url>]... [--pin <cardId>]... [--prev <file>] [--out <file>]
   favro comment <cardId|url> --body <text> [--reply <commentId>] --yes [credential options]
+  favro attach <cardId|url> --file <path> [--mime-type <t>] [--comment <text>] --yes [--json]
   favro template [show | builtin | info | save [--force] | sync --board <b> --yes]
   favro create --board <name|id> --name <text> [create options] --yes
   favro update <cardId|url> [--name <text>] [--template] [--field "name=value"]
@@ -123,10 +125,13 @@ Comment options:
                        prints the plan, and exits 2 (no write).
   --json               Print the new comment id and card URL as JSON.
 
-Note: on a card with a description, Favro adds a block "<user> started a comment
-thread via API" at the top of the description for every comment posted through
-the API. It cannot be avoided. Remove it in the web interface with its delete
-icon, or select several blocks and press Backspace; the comment stays.
+Attach options:
+  --file <path>        The file to upload. Required. Maximum 10 MiB.
+  --mime-type <type>   The content type. Guessed from the extension if omitted.
+  --comment <text>     Also post this text as a normal comment after the upload.
+  --yes                Apply the write. Without it, the tool prints the plan and
+                       exits 2 (no upload).
+  --json               Print the attachment name, size and ids as JSON.
 
 "favro comments <CARD>" lists the comments on a card with their ids, the author,
 the date and the text. It is read only. Add --json for a JSON array.
@@ -376,6 +381,11 @@ UPDATE COMMAND (writes to a shared board)
   id, an unknown field, an ambiguous name, or a bad value changes nothing.
   Without --yes it prints the plan ("Would move ..." / "Would update ...") and
   exits 2 without writing; a resolution error exits 1. Pass --yes to apply.
+  IMAGES IN THE DESCRIPTION: do not rewrite a description that has images. The API
+  returns each image in detailedDescription as a presigned S3 link valid for about
+  24 hours. Writing the description back stores those temporary links, so the
+  images dead-link the next day. Change such a description in the web interface,
+  or only when it has no images.
   --field "<name>=<value>" sets a custom field. Repeat for several. Matching:
     - the field by name (case-insensitive) among the board's fields, or by id;
       a name that matches several fields is REFUSED with the ids (this board has
@@ -518,13 +528,6 @@ COMMENT COMMAND (writes to a shared board)
   favro comment <CARD> --body <text> [--reply <commentId>] --yes [--json]
   favro comment <CARD> --body-file <path> --yes [--json]
 
-  WARNING (measured 2026-11-12): on a card with a description, every comment
-  posted through the API also adds a block "<user> started a comment thread via
-  API on <date>" at the top of the description. A web comment does not. Headers
-  do not change it; there is no API to remove it. It clutters the card, so post
-  one comment, not many small ones. The user removes a block in the web
-  interface (delete icon, or select several and Backspace); the comment stays.
-
   CARD      A sequential id or a full Favro card URL.
   --body / --body-file   The comment text. Give exactly one.
   --reply <commentId>    Post a threaded reply, the same as "Reply" in the Favro
@@ -546,6 +549,28 @@ COMMENT COMMAND (writes to a shared board)
   It adds one comment and changes nothing else. It prints the new commentId and
   the card URL, or a JSON object with commentId, repliedTo, cardCommonId,
   created, cardUrl.
+
+ATTACH COMMAND (writes to a shared board)
+  favro attach <CARD> --file <path> [--mime-type <type>] [--comment <text>] --yes [--json]
+
+  Uploads a file as an attachment on the card (POST /cards/<cardId>/attachment with
+  the raw bytes). The Favro web interface lists the file under the card
+  description.
+  CARD      A sequential id or a full Favro card URL.
+  --file <path>   The file to upload. Required. Maximum 10 MiB; a larger file is
+            refused before any request.
+  --mime-type <type>   The content type. When omitted it is guessed from the
+            extension (txt, md, pdf, png, jpg/jpeg, json, csv), else
+            application/octet-stream.
+  --comment <text>   After the upload, post this text as a normal top-level
+            comment on the card. It is a separate comment, NOT a file attached to
+            a comment.
+  --yes     Applies the upload. It resolves the card and reads the file first.
+            Without --yes it prints the plan ("Would attach ...") and exits 2
+            without uploading; a resolution error exits 1.
+  It prints the attachment name and the size. It does NOT print the fileURL, which
+  is a presigned S3 link. --json prints { cardId, sequentialId, name, size,
+  mimeType, commentId }, where commentId is null without --comment.
   Do not post a comment unless the user asked for that exact comment.
 
 OUTPUT LAYOUT
@@ -2063,6 +2088,97 @@ async function commandComment(args, options) {
   process.stdout.write(`card:      ${cardUrl || '(no link)'}\n`);
 }
 
+export async function commandAttach(args, options) {
+  const cardArg = args[0];
+  if (!cardArg) {
+    throw new Error('Give a card: favro attach <CARD> --file <path> --yes');
+  }
+  const seqId = extractCardId(cardArg);
+
+  if (!options.file) throw new Error('Give the file to attach with --file <path>.');
+  const filePath = options.file;
+
+  // Read the file and check the size before any request.
+  let bytes;
+  try {
+    bytes = await fs.readFile(filePath);
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new Error(`File not found: ${filePath}. The tool did not upload anything.`);
+    }
+    throw error;
+  }
+  ensureWithinLimit(bytes.length);
+
+  const filename = path.basename(filePath);
+  const mimeType = options.mimeType || guessMimeType(filename);
+
+  const { api, credentials } = await makeApi(options);
+  if (!credentials.organizationId) {
+    throw new Error('No organizationId. Run "favro login", or pass --org <id>.');
+  }
+
+  // Resolve the card first, so a wrong id fails before any write. A 403 means
+  // the card does not exist or this token cannot see it.
+  let cards;
+  try {
+    cards = await api.cardsBySequentialId(seqId);
+  } catch (error) {
+    if (error instanceof FavroError && error.status === 403) {
+      throw new Error(`Card not found, or you cannot access it: ${seqId}. The tool did not upload anything.`);
+    }
+    throw error;
+  }
+  if (cards.length === 0) {
+    throw new Error(`Card not found: ${seqId}. The tool did not upload anything.`);
+  }
+  const card = cards[0];
+  // Upload against a board placement cardId when there is one; a non-board
+  // placement can silently ignore the write.
+  const target = cards.find((entity) => entity.widgetCommonId) || card;
+
+  // Everything is resolved. Without --yes, print the plan and stop (exit 2).
+  if (!options.yes) {
+    if (options.json) {
+      process.stdout.write(
+        JSON.stringify(
+          { applied: false, cardId: target.cardId, sequentialId: seqId, name: filename, size: bytes.length, mimeType },
+          null,
+          2
+        ) + '\n'
+      );
+    } else {
+      process.stdout.write(`Would attach ${filename} (${formatSize(bytes.length)}) to ${seqId} (${card.name}).\n`);
+      process.stdout.write('Re-run with --yes to apply.\n');
+    }
+    process.exitCode = 2;
+    return;
+  }
+
+  const attachment = await api.attachToCard(target.cardId, { filename, mimeType, bytes });
+
+  let commentId = null;
+  if (options.comment) {
+    const result = await api.createComment(card.cardCommonId, options.comment);
+    commentId = result.commentId;
+  }
+
+  const name = attachment?.name || filename;
+  if (options.json) {
+    process.stdout.write(
+      JSON.stringify(
+        { cardId: target.cardId, sequentialId: seqId, name, size: bytes.length, mimeType, commentId },
+        null,
+        2
+      ) + '\n'
+    );
+    return;
+  }
+
+  process.stdout.write(`Attached ${name} (${formatSize(bytes.length)}) to ${seqId} (${card.name}).\n`);
+  if (commentId) process.stdout.write(`comment posted: ${commentId}\n`);
+}
+
 async function main() {
   const { positional, options } = parseArguments(process.argv.slice(2));
   const command = positional[0];
@@ -2111,6 +2227,8 @@ async function main() {
       return commandComments(positional.slice(1), options);
     case 'comment':
       return commandComment(positional.slice(1), options);
+    case 'attach':
+      return commandAttach(positional.slice(1), options);
     case 'config':
       return commandConfig(positional.slice(1), options);
     case 'card':
@@ -2122,7 +2240,10 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+// Run the CLI, unless a test imports this module (then it drives the exported
+// command functions directly).
+if (!process.env.FAVROCLI_NO_MAIN)
+  main().catch((error) => {
   if (error instanceof FavroError && error.status === 401) {
     process.stderr.write('Authentication failed. The email, the token or the password is wrong or revoked.\n');
     process.stderr.write('Run "favro login" again.\n');

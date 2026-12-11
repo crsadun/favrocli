@@ -70,7 +70,7 @@ export class FavroApi {
     return Math.min(1000 * 2 ** attempt, 60_000);
   }
 
-  async request(pathname, { query = {}, method = 'GET', headers = {}, body } = {}) {
+  async request(pathname, { query = {}, method = 'GET', headers = {}, body, rawBody } = {}) {
     const url = new URL(this.baseUrl + pathname);
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
@@ -84,14 +84,20 @@ export class FavroApi {
     };
     if (this.organizationId) requestHeaders.organizationId = this.organizationId;
     if (this.backendIdentifier) requestHeaders['X-Favro-Backend-Identifier'] = this.backendIdentifier;
-    if (body !== undefined) requestHeaders['Content-Type'] = 'application/json';
+    // A raw body (for a file upload) is sent as-is; a JSON body is stringified.
+    if (rawBody !== undefined) {
+      if (!requestHeaders['Content-Type']) requestHeaders['Content-Type'] = 'application/octet-stream';
+    } else if (body !== undefined) {
+      requestHeaders['Content-Type'] = 'application/json';
+    }
+    const fetchBody = rawBody !== undefined ? rawBody : body === undefined ? undefined : JSON.stringify(body);
 
     for (let attempt = 0; ; attempt++) {
       this.log(`${method} ${url.pathname}${url.search}`);
       const response = await fetch(url, {
         method,
         headers: requestHeaders,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: fetchBody,
       });
 
       this.readRateLimit(response.headers);
@@ -185,6 +191,18 @@ export class FavroApi {
 
   comments(cardCommonId) {
     return this.listAll('/comments', { cardCommonId });
+  }
+
+  /**
+   * Upload a file as an attachment on a card. `bytes` is a Buffer of the raw
+   * file content. Returns the Attachment object { name, fileURL, thumbnailURL? }.
+   */
+  attachToCard(cardId, { filename, mimeType, bytes }) {
+    return this.request('/cards/' + encodeURIComponent(cardId) + '/attachment', {
+      method: 'POST',
+      query: { filename, mimeType },
+      rawBody: bytes,
+    });
   }
 
   /** Create one comment on a card. Pass threadId to reply in an existing thread. */

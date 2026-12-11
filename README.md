@@ -1,4 +1,4 @@
-# favroclient v1.12.0
+# favroclient v1.13.0
 
 A command line client that authenticates to Favro and exports a card to Markdown,
 with every image and attachment downloaded next to the file. The output is made for
@@ -322,8 +322,14 @@ several tags. `create` prints the new card's sequential id, cardId and URL.
 
 `update` changes the card name, description, custom fields, assignees, tags
 and/or column. It resolves the card and every `--field`, `--assign`,
-`--unassign`, `--tag`, `--untag` and `--column` before the write, so a wrong id, an unknown field, an ambiguous name, or a bad value changes
-nothing.
+`--unassign`, `--tag`, `--untag` and `--column` before the write, so a wrong id,
+an unknown field, an ambiguous name, or a bad value changes nothing.
+
+**Do not rewrite a description that has images.** The API returns each image in
+`detailedDescription` as a presigned S3 link valid for about 24 hours. Writing
+the description back stores those temporary links, so the images dead-link the
+next day. Change such a description in the web interface, or only when it has no
+images.
 
 `--assign "<user>"` adds an assignee; `--unassign "<user>"` removes one. The user
 is a name or an e-mail (case-insensitive); repeat either for several. An assignee
@@ -450,38 +456,6 @@ tool reads the parent comment's `threadId` and posts the new comment in that
 thread (measured 2026-12-09: `POST /comments` with a `threadId` makes a real
 thread). Reply to any comment in a thread and the reply lands in that thread. Get
 the id from `favro comments <CARD>`.
-
-### API comments add a block to the description
-
-Every comment that `favro comment` posts on a card with a description also adds
-a block at the top of the description: "<user> started a comment thread via API
-on <date>", with a comment icon and a delete icon. The tool cannot avoid it.
-
-Measured 2026-11-12 on two private test cards (in the personal todo list, no
-board; both deleted afterwards):
-
-- `POST /comments` on a card with a description: one block for each comment. A
-  comment typed in the web interface: no block.
-- `POST /comments` on a card with an empty description: no block.
-- A browser `User-Agent` and `Accept: */*` in place of the tool's headers: a block
-  all the same. Basic auth with the password was not tested.
-- The block is part of the description document, not an activity.
-  `GET /cards/{cardId}/activities` gives the same `type: "add comment"`, `source:
-  "news and follow"` for an API comment and a web comment; no activity mentions
-  "via API". The markdown description from the API does not hold the block.
-- The only field difference: an API comment has no `attachments` key; a web
-  comment has `attachments: []`.
-- The delete icon on a block removes that block at once, with no confirmation.
-  The comment stays.
-- Several blocks at once: put the cursor on the line above the blocks, select
-  them with Shift+Down (stop before the next heading), and press Backspace. The
-  blocks go; the comments stay.
-- A `PUT /cards` with the description (even unchanged) removes all blocks; the
-  comments stay. Do not use this to clean up: the same `PUT` detaches an inline
-  task list (see the template notes).
-- The block shows to everyone who opens the card, because it is in the
-  description. Whether other members get a notification or a feed entry for it
-  was not measured (one account only).
 
 The "Comments" panel: the panel at the right of an open card holds the
 comments. Its "»" button closes the panel, and the comments then disappear from
@@ -614,6 +588,31 @@ calls fails, the export still runs and shows the raw ids.
 - **Attachment field names** are not fully documented. The tool accepts
   `fileURL`, `fileUrl`, `url` and `href`, and `name`, `fileName` or `filename`.
   `card.raw.json` shows what the API actually returned.
+
+## Attach a file
+
+`favro attach` uploads a file as an attachment on a card. It writes to a shared
+board, so it plans first (see "The write commands plan first"): without `--yes`
+it resolves the card, reads the file and prints the plan (exit 2), and uploads
+only with `--yes`.
+
+```powershell
+favro attach ABC-1001 --file C:\temp\report.pdf --yes
+favro attach ABC-1001 --file notes.md --comment "Added the notes" --yes
+favro attach ABC-1001 --file data.bin --mime-type application/octet-stream --yes
+```
+
+The file goes to `POST /cards/<cardId>/attachment` as raw bytes. Favro lists it
+under the card description in the web interface. The maximum is 10 MiB; a larger
+file is refused before any request. The MIME type is guessed from the extension
+(`txt`, `md`, `pdf`, `png`, `jpg`/`jpeg`, `json`, `csv`), or pass `--mime-type`.
+
+With `--comment <text>` the tool also posts that text as a normal comment on the
+card after the upload (a separate comment, not a file attached to a comment).
+
+It prints the attachment name and size. It does **not** print the `fileURL`,
+which is a presigned S3 link. `--json` prints
+`{ cardId, sequentialId, name, size, mimeType, commentId }`.
 
 ## Layout
 

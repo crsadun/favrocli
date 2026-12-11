@@ -2,6 +2,25 @@
 
 All notable changes to favroclient. Dates are when the work was done.
 
+## 1.13.0 - 2026-12-11
+
+Attach a file to a card, and a description-image warning.
+
+- New `favro attach <CARD> --file <path> [--mime-type <type>] [--comment <text>]
+  --yes [--json]`. It uploads the file as a card attachment (`POST
+  /cards/<cardId>/attachment` with the raw bytes). It plans first (exit 2 without
+  `--yes`), refuses a file over 10 MiB before any request, guesses the MIME type
+  from the extension, and with `--comment` posts a normal comment after the
+  upload. It prints the attachment name and size, never the presigned `fileURL`.
+- `FavroApi.request` gained a raw-body path for the upload, so retries, rate
+  limits and the backend-identifier header work as for the JSON calls.
+- Documented a caveat on `update --description`: the API returns description
+  images as presigned S3 links valid about 24 hours, so rewriting a description
+  that has images dead-links them the next day.
+- Removed the note about API comments adding a "started a comment thread via API"
+  block to the description: Favro no longer adds it.
+- New unit tests in `test/attach.test.js`.
+
 ## 1.12.0 - 2026-12-09
 
 Threaded replies. `favro comment --reply <commentId>` now posts a real threaded
