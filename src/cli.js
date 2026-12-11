@@ -428,7 +428,8 @@ FIELD COMMAND (read only)
   use it, and the field id. For a select field it also prints each value with its
   id. Custom fields are org-level and Favro hides an empty field, so the list is
   built by scanning the board's cards; a field with no value anywhere will not
-  appear. Duplicate names are real: a board can have several fields with the same name, each with a different id.
+  appear. Duplicate names are real: a board can have several fields with the
+  same name, each with a different id.
   Plain output: one line per field
     <name> | <type> | used <N> | id <customFieldId>
   and, for a select, an indented line of "<value>=<customFieldItemId>" pairs.

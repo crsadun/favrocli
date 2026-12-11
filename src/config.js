@@ -7,8 +7,9 @@ import { DEFAULT_BASE_URL, DEFAULT_WEB_URL } from './api.js';
 const IS_WINDOWS = process.platform === 'win32';
 
 // The token is NOT encrypted. It is stored base64 encoded and protected by the
-// file permissions of the user profile. This avoids any DPAPI or PowerShell call. Base64 only keeps the token off the
-// screen. It is not a security measure.
+// file permissions of the user profile. This avoids any DPAPI or PowerShell
+// call. Base64 only keeps the token off the screen. It is not a security
+// measure.
 
 /**
  * Directory that holds the credential file: ~/.favrocli on every platform.

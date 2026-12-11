@@ -228,7 +228,8 @@ Plain output is one line per field:
 
 Custom fields are org-level, and Favro hides an empty field on a card, so the
 list is built by scanning the board's cards. A field with no value anywhere does
-not appear. Names can repeat: a board can have several fields with the same name, each with its own id. `--json` prints an array with
+not appear. Names can repeat: a board can have several fields with the same
+name, each with its own id. `--json` prints an array with
 `customFieldId`, `name`, `type`, `enabled`, `usedOnCards` and `items`.
 
 ## The card template
@@ -363,7 +364,8 @@ board placement.
 
 `--field "<name>=<value>"` sets a custom field; repeat it for several. The field
 is matched by name (case-insensitive) among the board's fields, or by id. A name
-that matches several fields is refused with the ids — pass the id to pick the right one. The value is matched by
+that matches several fields is refused with the ids — pass the id to pick the
+right one. The value is matched by
 type: a select takes the value name, a rating a number 0-5, a members field a
 user name or e-mail, a tags field tag names (comma-separate several). Run `favro
 field list --board <BOARD>` to see the fields and their allowed values.
@@ -434,7 +436,8 @@ block to the description (see "API comments add a block to the description").
 
 **Mentions:** write the name in square brackets with `@`, as Favro shows it (for
 example `[@Jane Doe]`), in the comment body. A plain `@Jane Doe` without the
-brackets stays plain text and is not a mention (confirmed on a test card). The name must match a member of the workspace.
+brackets stays plain text and is not a mention (confirmed on a test card). The
+name must match a member of the workspace.
 
 **Links:** put each URL on its own line, after a blank line. A URL at the end of a
 sentence did not show as a link (same comment). After the fix the stored text was

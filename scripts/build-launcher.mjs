@@ -7,7 +7,8 @@
 // The launchers only forward the arguments to "node favro.cjs".
 //
 // This needs Node on the machine, which is commonly installed. Unlike the
-// single executable, nothing modifies a signed binary, so endpoint protection does not block it.
+// single executable, nothing modifies a signed binary, so endpoint protection
+// does not block it.
 import { spawnSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
